@@ -1,5 +1,5 @@
-import { decryptSecurePayload, encryptSecurePayload, ensureSecureSession, type SecureSession } from '../../lib/secure-channel';
-import { BoundedTaskQueue } from '../../../shared/bounded-task-queue';
+import { decryptSecurePayload, encryptSecurePayload, ensureSecureSession, SecureResponseExpiredError, type SecureSession } from '../../lib/secure-channel';
+import { BoundedTaskQueue, TransportBacklogError } from '../../../shared/bounded-task-queue';
 import { TERMINAL_TRANSPORT_LIMITS as limits, type ClientMessage, type ServerMessage } from '../../../shared/terminal-protocol';
 
 const INPUT_FLUSH_MS = 16;
@@ -10,8 +10,8 @@ type TransportOptions = {
   url: string;
   onOpen: () => Promise<void>;
   onMessage: (message: ServerMessage) => Promise<void>;
-  onError: (error: Error) => void;
-  onClose: () => void;
+  onError: (error: Error, recoverable: boolean) => void;
+  onClose: (event: { code: number; reason: string }) => void;
 };
 
 /** Owns secure wire ordering, admission limits and socket lifetime only. */
@@ -54,13 +54,13 @@ export class SecureTerminalTransport {
           await this.options.onMessage(decrypted.payload);
         }).catch((error: unknown) => this.fail(error));
       };
-      socket.onerror = () => this.fail(new Error('终端网络连接异常'));
-      socket.onclose = () => {
+      socket.onerror = () => this.fail(new Error('终端网络连接异常'), true);
+      socket.onclose = (event) => {
         this.clearTimers();
         this.outgoing.stop();
         // Normal close drains already received final output before notifying UI.
         void this.incoming.drain().then(() => {
-          if (!this.disposed) this.options.onClose();
+          if (!this.disposed) this.options.onClose({ code: event.code, reason: event.reason });
         });
       };
     } catch (error) {
@@ -77,7 +77,7 @@ export class SecureTerminalTransport {
       if (!this.isOpen) return;
       const frame = JSON.stringify(envelope);
       if (this.socket!.bufferedAmount + this.encoder.encode(frame).byteLength > limits.maxPendingBytes) {
-        throw new Error('Terminal transport backlog exceeds limit');
+        throw new TransportBacklogError();
       }
       this.socket!.send(frame);
     }).catch((error: unknown) => this.fail(error));
@@ -91,6 +91,15 @@ export class SecureTerminalTransport {
     }
     this.pendingInput += data;
     this.flushInput();
+  }
+
+  suspend() {
+    this.flushInput();
+    if (this.pendingInput) {
+      this.fail(new Error('终端输入尚未发送，请检查网络后重新连接。'));
+      return Promise.resolve();
+    }
+    return this.send({ type: 'suspend' });
   }
 
   dispose() {
@@ -115,13 +124,14 @@ export class SecureTerminalTransport {
     this.pendingInput = '';
   }
 
-  private fail(caught: unknown) {
+  private fail(caught: unknown, recoverable = false) {
     if (this.disposed || this.failed) return;
     this.failed = true;
     this.clearTimers();
     this.outgoing.stop();
     this.incoming.stop();
-    this.options.onError(caught instanceof Error ? caught : new Error('Secure terminal transport failed'));
+    this.options.onError(caught instanceof Error ? caught : new Error('Secure terminal transport failed'),
+      recoverable || caught instanceof TransportBacklogError || caught instanceof SecureResponseExpiredError);
     this.socket?.close();
   }
 }

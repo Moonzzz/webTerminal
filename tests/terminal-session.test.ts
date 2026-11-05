@@ -14,10 +14,12 @@ class Peer implements TerminalPeer {
   }
   close() { this.closed = true; }
   isOpen() { return !this.closed; }
-  wait<T extends ServerMessage['type']>(type: T): Promise<Extract<ServerMessage, { type: T }>> {
+  wait<T extends ServerMessage['type']>(type: T, predicate: (message: Extract<ServerMessage, { type: T }>) => boolean = () => true): Promise<Extract<ServerMessage, { type: T }>> {
     return new Promise((resolve) => {
       const match = (message: ServerMessage) => {
-        if (message.type === type) resolve(message as Extract<ServerMessage, { type: T }>);
+        if (message.type === type && predicate(message as Extract<ServerMessage, { type: T }>)) {
+          resolve(message as Extract<ServerMessage, { type: T }>);
+        }
       };
       this.listeners.push(match);
       for (const message of this.messages) match(message);
@@ -31,6 +33,7 @@ function fixture() {
   let sshClosed = false;
   let removed = 0;
   let connectorParams!: SshConnectorParams;
+  let resized = () => {};
   const session = new ManagedTerminalSession({
     id: 'session', target: { name: 'fixture', host: 'localhost', port: 22, username: 'test', password: 'test' },
     cols: 40, rows: 5,
@@ -40,13 +43,14 @@ function fixture() {
     createConnector: (params) => {
       connectorParams = params;
       return { connect: () => {}, write: (data) => inputs.push(data),
-        resize: (cols, rows) => { sizes.push([cols, rows]); }, close: () => { sshClosed = true; } };
+        resize: (cols, rows) => { sizes.push([cols, rows]); resized(); }, close: () => { sshClosed = true; } };
     },
   });
   session.connect();
   return { session, inputs, sizes, get sshClosed() { return sshClosed; },
     get removed() { return removed; }, output: (data: string) => connectorParams.onOutput(data),
-    finish: () => connectorParams.onClose() };
+    finish: () => connectorParams.onClose(),
+    nextResize: () => new Promise<void>((resolve) => { resized = resolve; }) };
 }
 
 test('恢复期间仅接受当前连接的协议回复，确认后才开放用户输入', async (t) => {
@@ -138,4 +142,93 @@ test('SSH 结束前先发布排队的最后输出，再关闭浏览器连接', a
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(peer.closed, true);
   assert.equal(f.sshClosed, true);
+});
+
+test('后台暂停后维护最新状态，回前台接管原 SSH 并恢复输入', async (t) => {
+  const f = fixture();
+  t.after(() => f.session.close());
+  const old = new Peer();
+  f.session.attach(old, false);
+  const first = await old.wait('restore');
+  f.session.completeRestore(old, first.restoreId, 40, 5);
+  await old.wait('restored');
+  f.session.suspend(old);
+  const count = old.messages.length;
+  f.output('BACKGROUND_LATEST');
+  const current = new Peer();
+  f.session.attach(current, true);
+  const latest = await current.wait('restore');
+  assert.equal(old.messages.length, count);
+  assert.ok(latest.data.includes('BACKGROUND_LATEST'));
+  assert.equal(f.sshClosed, false);
+  f.session.completeRestore(current, latest.restoreId, 40, 5);
+  await current.wait('restored');
+  f.session.write(current, 'resumed');
+  assert.deepEqual(f.inputs, ['resumed']);
+});
+
+test('旧消费确认不释放新窗口，退出时最终快照保留未发输出', async (t) => {
+  const f = fixture();
+  t.after(() => f.session.close());
+  const old = new Peer();
+  f.session.attach(old, false);
+  const previous = await old.wait('restore');
+  const peer = new Peer();
+  f.session.attach(peer, true);
+  const current = await peer.wait('restore');
+  for (let sequence = 1; sequence <= 12; sequence++) f.output(String(sequence));
+  await peer.wait('output', (message) => message.sequence === 8);
+  f.session.acknowledgeOutput(old, current.restoreId, 1);
+  f.session.acknowledgeOutput(peer, previous.restoreId, 1);
+  assert.equal(peer.messages.filter((message) => message.type === 'output').length, 8);
+  f.finish();
+  const final = await peer.wait('restore', (message) => message.restoreId !== current.restoreId);
+  assert.ok(final.data.includes('123456789101112'));
+  assert.equal(peer.closed, true);
+});
+
+test('尺寸不变时持续小块输出不会重启恢复，待发增量继续消费且输入开放', async (t) => {
+  const f = fixture();
+  t.after(() => f.session.close());
+  const peer = new Peer();
+  f.session.attach(peer, false);
+  const snapshot = await peer.wait('restore');
+  for (let i = 0; i < 9; i++) f.output('x');
+  await peer.wait('output', (message) => message.sequence === 8);
+  f.session.completeRestore(peer, snapshot.restoreId, 40, 5);
+  await peer.wait('restored');
+  f.session.acknowledgeOutput(peer, snapshot.restoreId, 1);
+  const pending = await peer.wait('output', (message) => message.sequence === 9);
+  assert.equal(pending.data, 'x');
+  assert.equal(peer.messages.filter((message) => message.type === 'restore').length, 1);
+  assert.deepEqual(f.sizes, []);
+  f.session.write(peer, '\x03');
+  assert.deepEqual(f.inputs, ['\x03']);
+});
+
+test('尺寸变化作废旧增量后只替换一次快照，恢复中输入明确丢弃', async (t) => {
+  const f = fixture();
+  t.after(() => f.session.close());
+  const peer = new Peer();
+  f.session.attach(peer, false);
+  const first = await peer.wait('restore');
+  for (let i = 0; i < 9; i++) f.output('x');
+  await peer.wait('output', (message) => message.sequence === 8);
+  const resized = f.nextResize();
+  f.session.completeRestore(peer, first.restoreId, 60, 8);
+  await resized;
+  for (let i = 1; i <= 8; i++) f.session.acknowledgeOutput(peer, first.restoreId, i);
+  f.session.write(peer, 'discarded\r');
+  const second = await peer.wait('restore', (message) => message.restoreId !== first.restoreId);
+  assert.deepEqual([second.cols, second.rows], [60, 8]);
+  for (let i = 0; i < 9; i++) f.output('y');
+  await peer.wait('output', (message) => message.sequence === second.sequence + 8);
+  f.session.completeRestore(peer, second.restoreId, 60, 8);
+  await peer.wait('restored', (message) => message.restoreId === second.restoreId);
+  f.session.acknowledgeOutput(peer, second.restoreId, second.sequence + 1);
+  await peer.wait('output', (message) => message.sequence === second.sequence + 9);
+  assert.equal(peer.messages.filter((message) => message.type === 'restore').length, 2);
+  assert.deepEqual(f.sizes, [[60, 8]]);
+  f.session.write(peer, 'accepted');
+  assert.deepEqual(f.inputs, ['accepted']);
 });

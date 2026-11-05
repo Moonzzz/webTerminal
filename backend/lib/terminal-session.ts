@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { SshConnector, type SshConnectorParams, type SshTarget } from './ssh-connector';
 import { TerminalState } from './terminal-state';
+import { TerminalOutputFlow } from './terminal-output-flow';
 import type { ServerMessage } from '../../shared/terminal-protocol';
 
 export type SessionConnector = Pick<SshConnector, 'connect' | 'write' | 'resize' | 'close'>;
@@ -14,7 +15,7 @@ export type TerminalSessionSettings = {
 
 export type TerminalPeer = {
   send: (payload: ServerMessage) => void;
-  close: () => void;
+  close: (code?: number, reason?: string) => void;
   isOpen: () => boolean;
 };
 
@@ -25,13 +26,16 @@ export type TerminalSessionHandle = {
   resize: (peer: TerminalPeer, cols: number, rows: number) => void;
   detach: (peer: TerminalPeer) => void;
   completeRestore: (peer: TerminalPeer, restoreId: string, cols: number, rows: number) => void;
+  acknowledgeOutput: (peer: TerminalPeer, restoreId: string, sequence: number) => void;
+  suspend: (peer: TerminalPeer) => void;
   close: () => void;
 };
 
 type Attachment = {
   peer: TerminalPeer;
   restoreId: string;
-  phase: 'snapshotting' | 'awaiting-ready' | 'resizing' | 'interactive';
+  phase: 'snapshotting' | 'awaiting-ready' | 'resizing' | 'interactive' | 'suspended';
+  output?: TerminalOutputFlow;
   timer?: NodeJS.Timeout;
 };
 
@@ -94,21 +98,30 @@ export class ManagedTerminalSession implements TerminalSessionHandle {
     this.cancelCloseTimer();
     const previous = this.attachment;
     this.clearAttachment();
-    if (previous && previous.peer !== peer) safeClose(previous.peer);
+    if (previous && previous.peer !== peer) safeClose(previous.peer, 4001, 'Terminal connection replaced');
 
+    sendJson(peer, { type: 'session', sessionId: this.id, resumed });
+    this.restore(peer);
+  }
+
+  private restore(peer: TerminalPeer) {
+    this.clearAttachment();
     const attachment: Attachment = { peer, restoreId: randomUUID(), phase: 'snapshotting' };
     this.attachment = attachment;
     attachment.timer = setTimeout(() => {
       if (!this.isCurrent(attachment)) return;
       this.detach(peer);
-      safeClose(peer);
+      safeClose(peer, 1013, 'Terminal restore timed out');
     }, 30_000);
     attachment.timer.unref();
-    sendJson(peer, { type: 'session', sessionId: this.id, resumed });
     void this.state.snapshot((snapshot) => {
       if (!this.isCurrent(attachment)) return;
       // Sending can synchronously detach a slow peer; never revive its state.
       attachment.phase = 'awaiting-ready';
+      attachment.output = new TerminalOutputFlow(
+        (output) => { if (this.isCurrent(attachment)) sendJson(peer, output); },
+        () => { if (this.isCurrent(attachment) && this.lifecycle === 'open') this.restore(peer); },
+      );
       sendJson(peer, { type: 'restore', restoreId: attachment.restoreId, ...snapshot });
     }).catch((error: unknown) => this.fail(error));
   }
@@ -120,9 +133,16 @@ export class ManagedTerminalSession implements TerminalSessionHandle {
 
     attachment.phase = 'resizing';
     void this.state.resize(cols, rows, () => {
+      const dimensionsChanged = this.cols !== cols || this.rows !== rows;
       this.cols = cols;
       this.rows = rows;
-      this.connector?.resize(cols, rows);
+      if (dimensionsChanged) this.connector?.resize(cols, rows);
+      // Unsent output belongs to the old dimensions. Replace it with a
+      // snapshot at the new dimensions instead of crossing the resize barrier.
+      if ((dimensionsChanged && attachment.output?.hasPending) || attachment.output?.needsSnapshot) {
+        attachment.output.invalidate();
+        return;
+      }
       attachment.phase = 'interactive';
       this.clearRestoreTimer(attachment);
       sendJson(peer, { type: 'restored', restoreId, cols, rows });
@@ -137,7 +157,23 @@ export class ManagedTerminalSession implements TerminalSessionHandle {
     this.closeTimer.unref();
   }
 
+  acknowledgeOutput(peer: TerminalPeer, restoreId: string, sequence: number) {
+    const attachment = this.attachment;
+    if (attachment?.peer === peer && attachment.restoreId === restoreId) {
+      attachment.output?.acknowledge(sequence);
+    }
+  }
+
+  suspend(peer: TerminalPeer) {
+    const attachment = this.attachment;
+    if (attachment?.peer !== peer) return;
+    this.clearRestoreTimer(attachment);
+    attachment.phase = 'suspended';
+    attachment.output = undefined;
+  }
+
   write(peer: TerminalPeer, data: string) {
+    // Input arriving during restoration is intentionally discarded, never replayed.
     if (this.lifecycle === 'open' && this.attachment?.peer === peer &&
       this.attachment.phase === 'interactive') this.connector?.write(data);
   }
@@ -145,7 +181,7 @@ export class ManagedTerminalSession implements TerminalSessionHandle {
   reply(peer: TerminalPeer, restoreId: string, data: string) {
     const attachment = this.attachment;
     if (this.lifecycle === 'open' && attachment?.peer === peer &&
-      attachment.restoreId === restoreId && attachment.phase !== 'snapshotting') {
+      attachment.restoreId === restoreId && attachment.phase !== 'snapshotting' && attachment.phase !== 'suspended') {
       this.connector?.write(data);
     }
   }
@@ -155,9 +191,11 @@ export class ManagedTerminalSession implements TerminalSessionHandle {
     if (!attachment || attachment.peer !== peer || attachment.phase !== 'interactive' ||
       this.lifecycle !== 'open') return;
     void this.state.resize(cols, rows, () => {
+      const dimensionsChanged = this.cols !== cols || this.rows !== rows;
       this.cols = cols;
       this.rows = rows;
-      this.connector?.resize(cols, rows);
+      if (dimensionsChanged) this.connector?.resize(cols, rows);
+      if (dimensionsChanged && attachment.output?.hasPending) attachment.output.invalidate();
     }, () => this.isCurrent(attachment)).catch((error: unknown) => this.fail(error));
   }
 
@@ -171,13 +209,13 @@ export class ManagedTerminalSession implements TerminalSessionHandle {
     this.state.dispose();
     this.connector?.close();
     this.connector = undefined;
-    if (peer) safeClose(peer);
+    if (peer) safeClose(peer, 1000, 'Terminal session closed');
   }
 
   isClosed() { return this.lifecycle !== 'open'; }
 
   private isCurrent(attachment: Attachment) {
-    return this.lifecycle !== 'closed' && this.attachment === attachment;
+    return this.lifecycle !== 'closed' && this.attachment === attachment && attachment.phase !== 'suspended';
   }
 
   private clearRestoreTimer(attachment: Attachment) {
@@ -198,13 +236,29 @@ export class ManagedTerminalSession implements TerminalSessionHandle {
   private finish() {
     if (this.lifecycle !== 'open') return;
     this.lifecycle = 'ending';
-    void this.state.flush(() => this.close()).catch((error: unknown) => this.fail(error));
+    void this.state.flush(() => {
+      const attachment = this.attachment;
+      if (attachment && attachment.phase !== 'suspended' &&
+        (attachment.output?.hasPending || attachment.output?.needsSnapshot)) {
+        // SSH has exited, so no further acknowledgements can be required to
+        // deliver its last screen. Send a final consistent snapshot, then close;
+        // the browser drains received frames before reporting normal closure.
+        void this.state.snapshot((snapshot) => {
+          if (this.isCurrent(attachment)) {
+            sendJson(attachment.peer, { type: 'restore', restoreId: randomUUID(), ...snapshot });
+          }
+          this.close();
+        }).catch((error: unknown) => this.fail(error));
+      } else {
+        this.close();
+      }
+    }).catch((error: unknown) => this.fail(error));
   }
 
   private sendOutput(data: string) {
     void this.state.write(data, (output, sequence) => {
-      if (this.attachment && this.attachment.phase !== 'snapshotting') {
-        this.sendJson({ type: 'output', data: output, sequence });
+      if (this.attachment && this.attachment.phase !== 'snapshotting' && this.attachment.phase !== 'suspended') {
+        this.attachment.output?.push(output, sequence);
       }
     }).catch((error: unknown) => this.fail(error));
   }
@@ -220,9 +274,9 @@ export class ManagedTerminalSession implements TerminalSessionHandle {
   }
 }
 
-function safeClose(peer: TerminalPeer) {
+function safeClose(peer: TerminalPeer, code?: number, reason?: string) {
   if (peer.isOpen()) {
-    peer.close();
+    peer.close(code, reason);
   }
 }
 

@@ -2,6 +2,10 @@ const REQUEST_TTL_MS = 2 * 60 * 1000;
 const FUTURE_SKEW_MS = 30 * 1000;
 const GCM_IV_BYTES = 12;
 
+export class SecureResponseExpiredError extends Error {
+  constructor() { super('安全通道响应已过期'); }
+}
+
 type HandshakeResponse = {
   id: string;
   challenge: string;
@@ -397,7 +401,7 @@ function normalizeEnvelope(value: unknown): SecureEnvelope {
 function validateTimestamp(timestamp: number) {
   const now = Date.now();
   if (timestamp > now + FUTURE_SKEW_MS || timestamp < now - REQUEST_TTL_MS) {
-    throw new Error('安全通道响应已过期');
+    throw new SecureResponseExpiredError();
   }
 }
 

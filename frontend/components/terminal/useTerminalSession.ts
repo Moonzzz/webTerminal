@@ -47,6 +47,7 @@ export function useTerminalSession({
         setConnectionStatus('缺少 SSH 目标，请返回首页重新输入节点信息。');
         return;
       }
+      const target = sessionTarget;
       const [{ Terminal }, { FitAddon }] = await Promise.all([
         import('@xterm/xterm'), import('@xterm/addon-fit'),
       ]);
@@ -69,97 +70,146 @@ export function useTerminalSession({
       term.open(terminalContainer);
       fitAddon.fit();
 
-      const sessionStorageKey = getSessionStorageKey(sessionTarget);
+      const sessionStorageKey = getSessionStorageKey(target);
       const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      const controller = new TerminalRestoreController({
-        terminal: term,
-        send: (message) => transport.send(message),
-        onInput: (data) => transport.input(data),
-        proposeDimensions: () => fitAddon.proposeDimensions(),
-        onPhaseChange: (phase) => {
-          if (disposed) return;
-          if (phase === 'parsing-snapshot') {
-            setTerminalReady(false);
-            setConnectionStatus('正在恢复终端…');
-          } else if (phase === 'interactive') {
-            setTerminalReady(true);
-            setConnectionStatus('');
+      let suspended = document.hidden;
+      let canResume = true;
+      let suspension = Promise.resolve();
+      let connection: {
+        controller: TerminalRestoreController;
+        transport: SecureTerminalTransport;
+        initialized: boolean;
+      } | undefined;
+
+      // Reconnect the wire and restore controller while retaining the terminal view.
+      function connect() {
+        connection?.controller.close();
+        connection?.transport.dispose();
+        canResume = true;
+        setTerminalReady(false);
+        setConnectionStatus(`正在连接 ${target.name || nodeName}…`);
+        const isCurrent = () => !disposed && connection?.controller === controller;
+        const controller = new TerminalRestoreController({
+          terminal: term,
+          send: (message) => transport.send(message),
+          onInput: (data) => transport.input(data),
+          proposeDimensions: () => fitAddon.proposeDimensions(),
+          onPhaseChange: (phase) => {
+            if (!isCurrent()) return;
+            if (phase === 'parsing-snapshot') {
+              setTerminalReady(false);
+              setConnectionStatus('正在恢复终端…');
+            } else if (phase === 'interactive') {
+              setTerminalReady(true);
+              setConnectionStatus('');
+              fitAddon.fit();
+              focusXterm(term);
+            }
+          },
+        });
+        const transport = new SecureTerminalTransport({
+          url: `${protocol}://${window.location.host}/ws/terminal`,
+          onOpen: async () => {
+            if (!isCurrent()) return;
             fitAddon.fit();
-            focusXterm(term);
-          }
-        },
+            const resumeSessionId = window.sessionStorage.getItem(sessionStorageKey) || undefined;
+            await transport.send({ type: 'auth' });
+            if (!isCurrent()) return;
+            await transport.send({ type: 'init', target: { ...target, password: target.password || '' },
+              resumeSessionId, cols: term.cols || 120, rows: term.rows || 30 });
+            if (!isCurrent()) return;
+            connection!.initialized = true;
+            if (document.hidden) {
+              controller.close();
+              suspension = transport.suspend();
+              await suspension;
+            }
+          },
+          onMessage: async (message) => {
+            if (!isCurrent()) return;
+            switch (message.type) {
+              case 'restore': case 'restored': case 'output':
+                await controller.handle(message);
+                break;
+              case 'session':
+                window.sessionStorage.setItem(sessionStorageKey, message.sessionId);
+                setConnectionStatus(message.resumed ? '正在恢复会话…' : '正在建立会话…');
+                break;
+              case 'status':
+                if (!controller.interactive) setConnectionStatus(message.message);
+                break;
+              case 'error':
+                canResume = false;
+                setConnectionStatus(`错误：${message.message}`);
+                break;
+            }
+          },
+          onError: (error, recoverable) => {
+            if (!isCurrent()) return;
+            canResume = recoverable;
+            controller.close();
+            setTerminalReady(controller.hasSnapshot);
+            setConnectionStatus(`错误：${error.message}`);
+          },
+          onClose: ({ code }) => {
+            if (!isCurrent()) return;
+            canResume = canResume && code !== 1000 && code !== 1008 && code !== 4001;
+            controller.close();
+            setTerminalReady(controller.hasSnapshot);
+            setConnectionStatus((current) => current.startsWith('错误：') ? current : '连接已断开，可刷新页面恢复会话。');
+          },
+        });
+        connection = { controller, transport, initialized: false };
+        controllerRef.current = controller;
+        void transport.connect();
+      }
+      resources.push(() => {
+        connection?.controller.close();
+        connection?.transport.dispose();
+        controllerRef.current = null;
       });
-      controllerRef.current = controller;
-      resources.push(() => { controller.close(); controllerRef.current = null; });
       // No user keyboard input may be mistaken for a parser reply during recovery.
-      term.attachCustomKeyEventHandler(() => controller.interactive && transport.isOpen);
-      const dataListener = term.onData((data) => controller.onTerminalData(data));
-      const clipboard = registerOsc52ClipboardHandler(term, () => controller.acceptsSideEffects);
+      term.attachCustomKeyEventHandler(() => !!connection?.controller.interactive && connection.transport.isOpen);
+      const dataListener = term.onData((data) => connection?.controller.onTerminalData(data));
+      const clipboard = registerOsc52ClipboardHandler(term, () => !!connection?.controller.acceptsSideEffects);
       const touchScroll = setupMobileTouchScroll(terminalContainer, term);
       resources.push(() => { dataListener.dispose(); clipboard.dispose(); touchScroll.dispose(); });
 
-      const transport = new SecureTerminalTransport({
-        url: `${protocol}://${window.location.host}/ws/terminal`,
-        onOpen: async () => {
-          fitAddon.fit();
-          const resumeSessionId = window.sessionStorage.getItem(sessionStorageKey) || undefined;
-          await transport.send({ type: 'auth' });
-          await transport.send({ type: 'init', target: { ...sessionTarget, password: sessionTarget.password || '' },
-            resumeSessionId, cols: term.cols || 120, rows: term.rows || 30 });
-        },
-        onMessage: async (message) => {
-          if (disposed) return;
-          switch (message.type) {
-            case 'restore': case 'restored': case 'output':
-              await controller.handle(message);
-              break;
-            case 'session':
-              window.sessionStorage.setItem(sessionStorageKey, message.sessionId);
-              setConnectionStatus(message.resumed ? '正在恢复会话…' : '正在建立会话…');
-              break;
-            case 'status':
-              if (!controller.interactive) setConnectionStatus(message.message);
-              break;
-            case 'error':
-              setConnectionStatus(`错误：${message.message}`);
-              break;
-          }
-        },
-        onError: (error) => {
-          controller.close();
-          if (!disposed) {
-            setTerminalReady(controller.hasSnapshot);
-            setConnectionStatus(`错误：${error.message}`);
-          }
-        },
-        onClose: () => {
-          controller.close();
-          if (!disposed) {
-            setTerminalReady(controller.hasSnapshot);
-            setConnectionStatus((current) => current.startsWith('错误：') ? current : '连接已断开，可刷新页面恢复会话。');
-          }
-        },
-      });
-      resources.push(() => transport.dispose());
+      const onVisibilityChange = () => {
+        if (!canResume) return;
+        if (document.hidden) {
+          suspended = true;
+          connection?.controller.close();
+          // Authentication and init must precede suspend on a new connection.
+          if (connection?.initialized) suspension = connection.transport.suspend();
+        } else if (suspended) {
+          suspended = false;
+          const previous = connection;
+          void suspension.then(() => {
+            if (!disposed && !document.hidden && canResume && connection === previous) connect();
+          });
+        }
+      };
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      resources.push(() => document.removeEventListener('visibilitychange', onVisibilityChange));
 
       let resizeFrame = 0;
       const observer = new ResizeObserver(() => {
         window.cancelAnimationFrame(resizeFrame);
         resizeFrame = window.requestAnimationFrame(() => {
-          if (!disposed && controller.interactive && transport.isOpen) fitAddon.fit();
+          if (!disposed && connection?.controller.interactive && connection.transport.isOpen) fitAddon.fit();
         });
       });
       observer.observe(terminalContainer);
       const resizeListener = term.onResize(({ cols, rows }) => {
-        if (controller.interactive) void transport.send({ type: 'resize', cols, rows });
+        if (connection?.controller.interactive) void connection.transport.send({ type: 'resize', cols, rows });
       });
       resources.push(() => {
         window.cancelAnimationFrame(resizeFrame);
         observer.disconnect();
         resizeListener.dispose();
       });
-      setConnectionStatus(`正在连接 ${sessionTarget.name || nodeName}…`);
-      await transport.connect();
+      connect();
     }
 
     void startTerminal().catch((error: unknown) => {

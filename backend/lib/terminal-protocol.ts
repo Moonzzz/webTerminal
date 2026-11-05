@@ -46,6 +46,14 @@ export function normalizeClientMessage(value: unknown): ClientMessage | undefine
     };
   }
 
+  if (input.type === 'output-ack') {
+    const restoreId = normalizeSessionId(input.restoreId);
+    if (!restoreId || typeof input.sequence !== 'number' || !Number.isSafeInteger(input.sequence) || input.sequence < 1) return undefined;
+    return { type: 'output-ack', restoreId, sequence: input.sequence };
+  }
+
+  if (input.type === 'suspend') return { type: 'suspend' };
+
   if (input.type === 'resize') {
     return {
       type: 'resize',

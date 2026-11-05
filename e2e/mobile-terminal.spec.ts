@@ -324,6 +324,66 @@ test('超限粘贴明确断开浏览器，刷新仍恢复原 SSH 会话', async 
   await expect.poll(async () => (await readFixtureState()).inputs.join('')).toBe('\t');
 });
 
+test('反复切后台与暂停消费后恢复最新快照，原 SSH 和输入继续可用', async ({ page }) => {
+  let received = 0;
+  let sent = 0;
+  let hold = false;
+  const pending: Array<string | Buffer> = [];
+  let release = () => {};
+  await page.routeWebSocket('**/ws/terminal', (client) => {
+    const server = client.connectToServer();
+    server.onMessage((frame) => { received++; client.send(frame); });
+    client.onMessage((frame) => {
+      sent++;
+      if (hold) pending.push(frame);
+      else server.send(frame);
+    });
+    release = () => {
+      hold = false;
+      for (const frame of pending.splice(0)) server.send(frame);
+    };
+  });
+  await page.reload();
+  await page.getByLabel('SSH 密码', { exact: true }).fill(E2E_SSH_PASSWORD);
+  await page.getByRole('button', { name: '连接', exact: true }).click();
+  await waitForTerminalText(page, 'WEBTERMINAL_E2E_PROMPT$');
+  await expect(page.getByRole('status')).toHaveCount(0);
+  const sessionId = await storedSessionId(page);
+  const terminalInput = await page.locator('.xterm-helper-textarea').elementHandle();
+  const setHidden = (hidden: boolean) => page.evaluate((value) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  for (let cycle = 1; cycle <= 3; cycle++) {
+    const beforeSent = sent;
+    await setHidden(true);
+    await expect.poll(() => sent).toBeGreaterThan(beforeSent);
+    const beforeReceived = received;
+    const marker = `BACKGROUND_LATEST_${cycle}`;
+    await emitFixtureOutput('\r\x1b[2Kprogress'.repeat(30_000) + `\r\x1b[2K${marker}`);
+    expect(received - beforeReceived).toBeLessThanOrEqual(8);
+    await setHidden(false);
+    await waitForTerminalText(page, marker);
+    await expect(page.getByRole('status')).toHaveCount(0);
+    expect(await storedSessionId(page)).toBe(sessionId);
+    expect(await terminalInput!.evaluate((input) => input.isConnected)).toBe(true);
+    await expect(page.locator('.xterm-helper-textarea')).toHaveCount(1);
+  }
+  const beforeReceived = received;
+  hold = true;
+  await emitFixtureOutput('\r\x1b[2Kprogress'.repeat(100_000) + '\r\x1b[2KSLOW_CONSUMER_LATEST');
+  await expect.poll(() => pending.length).toBeGreaterThan(0);
+  // Simulate a stalled consumer without a visibility notification.
+  await page.waitForTimeout(500);
+  expect(received - beforeReceived).toBeLessThanOrEqual(8);
+  release();
+  await waitForTerminalText(page, 'SLOW_CONSUMER_LATEST');
+  await expect(page.getByRole('status')).toHaveCount(0);
+  expect((await readFixtureState()).sessionsOpened).toBe(1);
+  await tapShortcut(page, 'Tab');
+  await expect.poll(async () => (await readFixtureState()).inputs.join('')).toBe('\t');
+});
+
 async function emitFixtureOutput(data: string, end = false) {
   const response = await fetch(`${E2E_FIXTURE_URL}/output`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data, end }),
@@ -449,7 +509,7 @@ async function installTouchScrollProbe(page: Page) {
       .querySelector('.xterm-scrollable-element')
       ?.addEventListener('wheel', (event) => {
         metrics.wheels += 1;
-        metrics.wheelDeltaAbs += Math.abs(event.deltaY);
+        metrics.wheelDeltaAbs += Math.abs((event as WheelEvent).deltaY);
       }, { capture: true });
   });
 }

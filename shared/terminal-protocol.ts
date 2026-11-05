@@ -20,6 +20,8 @@ export type ClientMessage =
   | ({ type: 'init'; target?: TerminalTargetInput; resumeSessionId?: string } & TerminalDimensions)
   | ({ type: 'restore-ready'; restoreId: string } & TerminalDimensions)
   | { type: 'terminal-reply'; restoreId: string; data: string }
+  | { type: 'output-ack'; restoreId: string; sequence: number }
+  | { type: 'suspend' }
   | { type: 'input'; data: string }
   | ({ type: 'resize' } & TerminalDimensions)
   | { type: 'ping' };
@@ -31,7 +33,7 @@ export type ServerMessage =
   | { type: 'error'; message: string }
   | ({ type: 'restore'; restoreId: string } & TerminalSnapshot)
   | ({ type: 'restored'; restoreId: string } & TerminalDimensions)
-  | { type: 'output'; data: string; sequence: number }
+  | { type: 'output'; data: string; firstSequence: number; sequence: number }
   | { type: 'pong'; ts: number };
 
 export const TERMINAL_TRANSPORT_LIMITS = {

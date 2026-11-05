@@ -1,3 +1,7 @@
+export class TransportBacklogError extends Error {
+  constructor() { super('Terminal transport backlog exceeds limit'); }
+}
+
 /** Serial execution with admission limits, including the running operation. */
 export class BoundedTaskQueue {
   private tail: Promise<void> = Promise.resolve();
@@ -11,7 +15,7 @@ export class BoundedTaskQueue {
     if (this.stopped) return Promise.reject(new Error('Transport queue closed'));
     if (this.bytes + bytes > this.limits.maxPendingBytes || this.tasks >= this.limits.maxPendingMessages) {
       this.stop();
-      return Promise.reject(new Error('Terminal transport backlog exceeds limit'));
+      return Promise.reject(new TransportBacklogError());
     }
     this.bytes += bytes;
     this.tasks++;

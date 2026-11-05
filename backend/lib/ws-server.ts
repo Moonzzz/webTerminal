@@ -83,7 +83,7 @@ export function setupWebSocketServer(
           safeClose(ws, 1008, 'Secure channel expired');
         }
       },
-      close: () => safeClose(ws),
+      close: (code, reason) => safeClose(ws, code, reason),
       isOpen: () => !closing && ws.readyState === WebSocket.OPEN,
     };
 
@@ -185,6 +185,10 @@ export function setupWebSocketServer(
         session.completeRestore(peer, msg.restoreId, msg.cols, msg.rows);
       } else if (msg.type === 'terminal-reply') {
         session.reply(peer, msg.restoreId, msg.data);
+      } else if (msg.type === 'output-ack') {
+        session.acknowledgeOutput(peer, msg.restoreId, msg.sequence);
+      } else if (msg.type === 'suspend') {
+        session.suspend(peer);
       } else if (msg.type === 'ping') {
         peer.send({ type: 'pong', ts: Date.now() });
       } else if (msg.type === 'input') {

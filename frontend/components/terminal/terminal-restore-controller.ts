@@ -39,9 +39,14 @@ export class TerminalRestoreController {
     const { terminal } = this.options;
     switch (message.type) {
       case 'restore': {
-        if (this.state.phase !== 'waiting-snapshot') throw new Error('Unexpected terminal snapshot');
+        if (this.state.phase !== 'waiting-snapshot' &&
+          ((this.state.phase !== 'interactive' && this.state.phase !== 'catching-up') ||
+            this.state.restoreId === message.restoreId)) throw new Error('Unexpected terminal snapshot');
         const state = { phase: 'parsing-snapshot', restoreId: message.restoreId, sequence: message.sequence } as const;
         this.transition(state);
+        // A retained terminal may still be parsing writes from the old connection.
+        await this.write('', 'snapshot');
+        if (!this.isCurrent(state)) return;
         terminal.reset();
         terminal.options.scrollback = message.scrollback;
         terminal.resize(message.cols, message.rows);
@@ -65,9 +70,14 @@ export class TerminalRestoreController {
       case 'output': {
         const state = this.state;
         if ((state.phase !== 'catching-up' && state.phase !== 'interactive') ||
-          message.sequence !== state.sequence + 1) throw new Error('Terminal output sequence mismatch');
+          message.firstSequence !== state.sequence + 1 || message.sequence < message.firstSequence) {
+          throw new Error('Terminal output sequence mismatch');
+        }
         await this.write(message.data, 'live');
-        if (this.isCurrent(state)) state.sequence = message.sequence;
+        if (this.isCurrent(state)) {
+          state.sequence = message.sequence;
+          await this.options.send({ type: 'output-ack', restoreId: state.restoreId, sequence: message.sequence });
+        }
       }
     }
   }
@@ -75,9 +85,6 @@ export class TerminalRestoreController {
   onTerminalData(data: string) {
     if (this.writeSource === 'snapshot' || this.state.phase === 'closed') return;
     if (this.writeSource === 'live' && this.state.phase === 'catching-up') {
-      // xterm emits query replies while parsing. Keyboard and application input
-      // are gated by interactive at their entry points during recovery. Once
-      // interactive, both kinds of data use the ordinary buffered input path.
       void this.options.send({ type: 'terminal-reply', restoreId: this.state.restoreId, data });
     } else if (this.interactive) {
       this.options.onInput(data);
