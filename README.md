@@ -124,8 +124,15 @@ screen without wheel tracking, a vertical swipe sends one Page Up or Page Down.
 If your Codex CLI version supports it, `codex --no-alt-screen` keeps output in
 the normal terminal history. A multiplexer can still override scrolling.
 
-Long-press the terminal to select text. The paste and shortcut panels also
-accept Escape to close. Closing a panel on a touch screen leaves the keyboard
+Drag the fixed four-way control and release to send one arrow. Return to
+the center to cancel. With keyboard focus on the control, use the arrow keys.
+The fixed Paste and Settings buttons stay beside it while the shortcut strip
+scrolls. Settings lets you reorder keys, compose combinations, send literal
+text with an optional Enter, or enter raw escapes. Check the sequence preview
+before saving. Reset restores built-ins and keeps your custom shortcuts.
+
+Long-press the terminal or use Select in the scrolling strip to select text.
+The paste and shortcut panels also accept Escape to close. Closing a panel on a touch screen leaves the keyboard
 closed until you tap the terminal. After a disconnect you can still scroll
 local history and copy text.
 
@@ -189,10 +196,11 @@ uses a temporary login and SSH password. Only login and target configuration
 use DOM input. Playwright taps the system keyboard for SSH authentication,
 English and Pinyin, swipes the terminal, and closes the keyboard with Back.
 
-One session runs 13 checks including display setup, first-key handling, SSH
+One session runs 16 checks including display setup, first-key handling, SSH
 input and echo, cursor movement, scrollback, two keyboard transitions in each
-direction, grid stability, and composition. The SSH column count must stay
-at its session baseline. Find full-screen PNGs and `android-report.json` under
+direction, grid stability, composition, shortcut taps, toolbar scrolling and
+direction gestures. The SSH column count must stay at its session baseline.
+Find full-screen PNGs and `android-report.json` under
 `test-results/android/`. Frame samples contain elapsed page time in ms, viewport
 width and height, visual viewport height and top offset, terminal height, toolbar
 top and cursor top in CSS pixels. The fixture runs no interactive shell or model.

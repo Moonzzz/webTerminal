@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { FormEvent } from 'react';
 import { MobileTerminalToolbar } from './terminal/MobileTerminalToolbar';
 import { SshPasswordPanel } from './terminal/SshPasswordPanel';
 import { TerminalCopyOverlay } from './terminal/TerminalCopyOverlay';
@@ -10,7 +9,6 @@ import {
   getShortcutItemKey,
 } from './terminal/shortcut-actions';
 import {
-  normalizeCustomShortcutDraft,
   readStoredShortcutItems,
   writeStoredShortcutItems,
 } from './terminal/shortcut-storage';
@@ -19,6 +17,7 @@ import { isUpdatingScreen } from './terminal/terminal-display';
 import { useTerminalSession } from './terminal/useTerminalSession';
 import type {
   BuiltInShortcutItem,
+  CustomShortcutItem,
   ShortcutActionId,
   ShortcutItem,
   TerminalTarget,
@@ -39,9 +38,6 @@ export default function TerminalClient({
   const [storageLoaded, setStorageLoaded] = useState(!useStoredTarget);
   const [sshAuth, setSshAuth] = useState<{ password?: string; rejected?: boolean }>({});
   const [shortcutItems, setShortcutItems] = useState<ShortcutItem[]>(getDefaultShortcutItems);
-  const [customShortcutLabel, setCustomShortcutLabel] = useState('');
-  const [customShortcutInput, setCustomShortcutInput] = useState('');
-  const [customShortcutError, setCustomShortcutError] = useState('');
   const sessionTarget = useMemo(() => {
     const base = storedTarget;
     if (!base) return undefined;
@@ -116,33 +112,20 @@ export default function TerminalClient({
     });
   }, []);
 
-  const addCustomShortcut = useCallback(
-    (event: FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      const normalized = normalizeCustomShortcutDraft(customShortcutLabel, customShortcutInput);
-
-      if (!normalized) {
-        setCustomShortcutError('请输入名称和发送内容');
-        return;
-      }
-
-      setShortcutItems((current) => {
-        const next = [...current, normalized];
-        writeStoredShortcutItems(next);
-        return next;
-      });
-      setCustomShortcutLabel('');
-      setCustomShortcutInput('');
-      setCustomShortcutError('');
-    },
-    [customShortcutInput, customShortcutLabel]
-  );
+  const addCustomShortcut = useCallback((item: CustomShortcutItem) => {
+    setShortcutItems(current => {
+      const next = [...current, item];
+      writeStoredShortcutItems(next);
+      return next;
+    });
+  }, []);
 
   const resetShortcutActions = useCallback(() => {
-    const next = getDefaultShortcutItems();
-    setShortcutItems(next);
-    writeStoredShortcutItems(next);
-    setCustomShortcutError('');
+    setShortcutItems(current => {
+      const next = [...getDefaultShortcutItems(), ...current.filter(item => item.type === 'custom')];
+      writeStoredShortcutItems(next);
+      return next;
+    });
   }, []);
 
   return (
@@ -164,16 +147,11 @@ export default function TerminalClient({
         {storageLoaded && !needsPassword ? (
           <MobileTerminalToolbar
             shortcutItems={shortcutItems}
-            customShortcutError={customShortcutError}
-            customShortcutInput={customShortcutInput}
-            customShortcutLabel={customShortcutLabel}
             panel={display.panel.kind}
             mode={display.mode}
             pasteText={display.pasteText}
             onAddCustomShortcut={addCustomShortcut}
             onClosePaste={display.closePanel}
-            onCustomShortcutInputChange={setCustomShortcutInput}
-            onCustomShortcutLabelChange={setCustomShortcutLabel}
             onMoveShortcut={moveShortcutItem}
             onOpenCopy={display.openCopy}
             onOpenPaste={display.openPaste}

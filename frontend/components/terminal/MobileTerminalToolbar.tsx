@@ -1,9 +1,7 @@
-import type { FormEvent } from 'react';
+import { useRef, useState, type FormEvent, type ReactNode, type PointerEvent } from 'react';
 import { isUpdatingScreen, type DisplayMode, type InputOwner } from './terminal-display';
-import {
-  CUSTOM_SHORTCUT_INPUT_MAX_CHARS,
-  CUSTOM_SHORTCUT_LABEL_MAX_CHARS,
-} from './shortcut-storage';
+import { DirectionPad } from './DirectionPad';
+import { ShortcutComposer, type EditorMode } from './ShortcutComposer';
 import {
   getShortcutItemKey,
   getShortcutItemView,
@@ -11,22 +9,64 @@ import {
 } from './shortcut-actions';
 import type {
   BuiltInShortcutItem,
+  CustomShortcutItem,
   ShortcutActionId,
   ShortcutItem,
 } from './types';
 
+function ShortcutStrip({ children }: { children: ReactNode }) {
+  const start = useRef<{ id: number; x: number; y: number; left: number } | null>(null);
+  const moved = useRef(false);
+
+  function end(event: PointerEvent<HTMLDivElement>) {
+    if (start.current?.id !== event.pointerId) return;
+    start.current = null;
+    event.currentTarget.style.removeProperty('scroll-snap-type');
+  }
+
+  return (
+    <div className="terminal-shortcut-scroll" aria-label="快捷键，可左右滑动"
+      onPointerDown={event => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        moved.current = false;
+        start.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left: event.currentTarget.scrollLeft };
+      }}
+      onPointerMove={event => {
+        const origin = start.current;
+        if (!origin || origin.id !== event.pointerId || !event.buttons) return;
+        const dx = event.clientX - origin.x;
+        const strip = event.currentTarget;
+        if (!moved.current) {
+          if (Math.abs(dx) < 7 || Math.abs(dx) < Math.abs(event.clientY - origin.y)) return;
+          moved.current = true;
+          // Capture only after crossing the threshold, so ordinary taps still target the key.
+          strip.setPointerCapture(event.pointerId);
+          strip.style.scrollSnapType = 'none';
+        }
+        strip.scrollLeft = origin.left - dx;
+      }}
+      onPointerCancel={end}
+      onPointerUp={end}
+      onLostPointerCapture={event => {
+        if (event.target === event.currentTarget) end(event);
+      }}
+      onClickCapture={event => {
+        if (moved.current && event.detail) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+    >{children}</div>
+  );
+}
+
 type MobileTerminalToolbarProps = {
   shortcutItems: readonly ShortcutItem[];
-  customShortcutError: string;
-  customShortcutInput: string;
-  customShortcutLabel: string;
   panel: Exclude<InputOwner, 'password'>;
   mode: DisplayMode;
   pasteText: string;
-  onAddCustomShortcut: (event: FormEvent<HTMLFormElement>) => void;
+  onAddCustomShortcut: (item: CustomShortcutItem) => void;
   onClosePaste: () => void;
-  onCustomShortcutInputChange: (value: string) => void;
-  onCustomShortcutLabelChange: (value: string) => void;
   onMoveShortcut: (itemKey: string, direction: -1 | 1) => void;
   onOpenCopy: () => void;
   onOpenPaste: () => void;
@@ -41,16 +81,11 @@ type MobileTerminalToolbarProps = {
 
 export function MobileTerminalToolbar({
   shortcutItems,
-  customShortcutError,
-  customShortcutInput,
-  customShortcutLabel,
   panel,
   mode,
   pasteText,
   onAddCustomShortcut,
   onClosePaste,
-  onCustomShortcutInputChange,
-  onCustomShortcutLabelChange,
   onMoveShortcut,
   onOpenCopy,
   onOpenPaste,
@@ -62,6 +97,7 @@ export function MobileTerminalToolbar({
   onToggleEditor,
   onToggleShortcut,
 }: MobileTerminalToolbarProps) {
+  const [editorMode, setEditorMode] = useState<EditorMode>('管理');
   const isEditorOpen = panel === 'editor';
   const isPasteOpen = panel === 'paste';
   const selectedBuiltInIds = new Set(
@@ -114,7 +150,8 @@ export function MobileTerminalToolbar({
               完成
             </button>
           </div>
-          <div className="terminal-shortcut-editor-list">
+          <ShortcutComposer mode={editorMode} change={setEditorMode} add={onAddCustomShortcut} />
+          {editorMode === '管理' && <div className="terminal-shortcut-editor-list">
             {editorItems.map((item, index) => {
               const view = getShortcutItemView(item);
               if (!view) return null;
@@ -166,38 +203,12 @@ export function MobileTerminalToolbar({
                 </div>
               );
             })}
-          </div>
-          <form className="terminal-custom-shortcut-form" onSubmit={onAddCustomShortcut}>
-            <input
-              aria-label="自定义快捷键名称"
-              value={customShortcutLabel}
-              maxLength={CUSTOM_SHORTCUT_LABEL_MAX_CHARS}
-              onChange={(event) => onCustomShortcutLabelChange(event.target.value)}
-              placeholder="名称"
-              autoComplete="off"
-            />
-            <input
-              aria-label="自定义快捷键发送内容"
-              value={customShortcutInput}
-              maxLength={CUSTOM_SHORTCUT_INPUT_MAX_CHARS}
-              onChange={(event) => onCustomShortcutInputChange(event.target.value)}
-              placeholder="发送内容"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-            />
-            <button type="submit" className="terminal-toolbar-button terminal-toolbar-primary">
-              添加
-            </button>
-            {customShortcutError ? (
-              <div className="terminal-shortcut-error">{customShortcutError}</div>
-            ) : null}
-          </form>
+          </div>}
         </div>
       ) : null}
 
       <div className="terminal-shortcut-row">
-        <div className="terminal-shortcut-scroll" aria-label="快捷键，可左右滑动">
+        <ShortcutStrip>
           {shortcutItems.map((item) => {
             const view = getShortcutItemView(item);
             if (!view) return null;
@@ -210,7 +221,6 @@ export function MobileTerminalToolbar({
                 className="terminal-shortcut-button"
                 aria-label={view.description}
                 title={view.description}
-                tabIndex={-1}
                 disabled={panel !== 'terminal' || mode !== 'interactive'}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => onShortcutPress(item)}
@@ -219,16 +229,12 @@ export function MobileTerminalToolbar({
               </button>
             );
           })}
-        </div>
-        <button
-          type="button"
-          className="terminal-toolbar-button"
-          aria-label="选择 terminal 文本"
-          disabled={isUpdatingScreen(mode)}
-          onClick={onOpenCopy}
-        >
-          选择
-        </button>
+          <button type="button" className="terminal-toolbar-button shortcut-copy"
+            aria-label="选择 terminal 文本" disabled={isUpdatingScreen(mode)} onClick={onOpenCopy}>
+            选择
+          </button>
+        </ShortcutStrip>
+        <DirectionPad disabled={panel !== 'terminal' || mode !== 'interactive'} send={onShortcutPress} />
         <button
           type="button"
           className="terminal-toolbar-button"
@@ -247,7 +253,7 @@ export function MobileTerminalToolbar({
           aria-expanded={isEditorOpen}
           onClick={onToggleEditor}
         >
-          快捷键
+          设置
         </button>
       </div>
     </div>

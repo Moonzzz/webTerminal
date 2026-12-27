@@ -19,18 +19,21 @@ export function readStoredShortcutItems() {
       return getDefaultShortcutItems();
     }
 
-    if (parsed.version === 1) {
-      return normalizeShortcutItems(parsed.items, getDefaultShortcutItems());
-    }
-
-    if (parsed.version !== SHORTCUT_STORAGE_VERSION) {
-      return getDefaultShortcutItems();
-    }
-
-    return normalizeShortcutItems(parsed.items, getDefaultShortcutItems());
+    if (parsed.version !== 1 && parsed.version !== SHORTCUT_STORAGE_VERSION) return getDefaultShortcutItems();
+    return parsed.directionPad === true ? normalizeShortcutItems(parsed.items, getDefaultShortcutItems())
+      : migrateShortcutItems(parsed.items);
   } catch {
     return getDefaultShortcutItems();
   }
+}
+
+export function migrateShortcutItems(value: unknown) {
+  const items = normalizeShortcutItems(value, getDefaultShortcutItems());
+  const legacy = ['tab', 'esc', 'ctrl-c', 'arrow-up', 'arrow-down', 'arrow-left', 'arrow-right'];
+  // Migrate only the unmodified preset. Explicitly ordered lists keep even their arrows.
+  return items.length === legacy.length &&
+    items.every((item, i) => item.type === 'built-in' && item.actionId === legacy[i])
+    ? getDefaultShortcutItems() : items;
 }
 
 export function writeStoredShortcutItems(items: readonly ShortcutItem[]) {
@@ -39,6 +42,7 @@ export function writeStoredShortcutItems(items: readonly ShortcutItem[]) {
       SHORTCUT_STORAGE_KEY,
       JSON.stringify({
         version: SHORTCUT_STORAGE_VERSION,
+        directionPad: true,
         items: normalizeShortcutItems(items, getDefaultShortcutItems()),
       })
     );
@@ -106,6 +110,8 @@ function normalizeStoredShortcutItem(value: unknown): ShortcutItem | undefined {
       id,
       label,
       input,
+      ...(/^\x1b\[[ABCDFH]$/.test(input) && value.applicationInput === '\x1bO' + input[2]
+        ? { applicationInput: value.applicationInput as string } : {}),
     };
   }
 
@@ -114,17 +120,18 @@ function normalizeStoredShortcutItem(value: unknown): ShortcutItem | undefined {
 
 export function normalizeCustomShortcutDraft(
   label: string,
-  input: string
+  input: string,
+  applicationInput?: string,
 ): CustomShortcutItem | undefined {
   const normalizedLabel = normalizeCustomShortcutLabel(label);
-  const normalizedInput = normalizeCustomShortcutInput(input);
-  if (!normalizedLabel || !normalizedInput) return undefined;
+  if (!normalizedLabel || !input || input.length > CUSTOM_SHORTCUT_INPUT_MAX_CHARS) return undefined;
 
   return {
     type: 'custom',
     id: createCustomShortcutId(),
     label: normalizedLabel,
-    input: normalizedInput,
+    input,
+    applicationInput,
   };
 }
 
@@ -134,15 +141,6 @@ function normalizeCustomShortcutLabel(value: unknown) {
   return value.replace(/\s+/g, ' ').trim().slice(0, CUSTOM_SHORTCUT_LABEL_MAX_CHARS);
 }
 
-function normalizeCustomShortcutInput(value: unknown) {
-  if (typeof value !== 'string') return '';
-
-  const trimmed = value.trim();
-  if (!trimmed) return '';
-
-  return decodeShortcutInput(trimmed).slice(0, CUSTOM_SHORTCUT_INPUT_MAX_CHARS);
-}
-
 function normalizeStoredCustomShortcutInput(value: unknown) {
   if (typeof value !== 'string') return '';
   if (!value) return '';
@@ -150,7 +148,8 @@ function normalizeStoredCustomShortcutInput(value: unknown) {
   return value.slice(0, CUSTOM_SHORTCUT_INPUT_MAX_CHARS);
 }
 
-function decodeShortcutInput(value: string) {
+export function decodeShortcutInput(value: string) {
+  if (/\\/.test(value.replace(/\\(x[0-9a-fA-F]{2}|n|r|t|e|b|f|\\)/g, ''))) return undefined;
   return value.replace(/\\(x[0-9a-fA-F]{2}|n|r|t|e|b|f|\\)/g, (_, sequence: string) => {
     if (sequence.startsWith('x')) {
       return String.fromCharCode(Number.parseInt(sequence.slice(1), 16));

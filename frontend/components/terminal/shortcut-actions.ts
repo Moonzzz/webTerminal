@@ -9,10 +9,9 @@ export const DEFAULT_SHORTCUT_ACTION_IDS: ShortcutActionId[] = [
   'tab',
   'esc',
   'ctrl-c',
-  'arrow-up',
-  'arrow-down',
-  'arrow-left',
-  'arrow-right',
+  'ctrl-l',
+  'home',
+  'end',
 ];
 
 export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
@@ -93,7 +92,7 @@ export function getShortcutItemView(item: ShortcutItem) {
 
 export function resolveShortcutInput(item: ShortcutItem, term: XTermTerminal) {
   if (item.type === 'custom') {
-    return item.input;
+    return item.applicationInput && term.modes.applicationCursorKeysMode ? item.applicationInput : item.input;
   }
 
   const action = SHORTCUT_ACTION_BY_ID.get(item.actionId);

@@ -37,6 +37,7 @@ export type CustomShortcutItem = {
   id: string;
   label: string;
   input: string;
+  applicationInput?: string;
 };
 
 export type ShortcutItem = BuiltInShortcutItem | CustomShortcutItem;

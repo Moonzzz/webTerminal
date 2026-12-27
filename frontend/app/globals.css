@@ -368,6 +368,8 @@ a {
 
 .terminal-shortcut-editor {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
   gap: 8px;
 }
 
@@ -462,12 +464,13 @@ a {
 
 .terminal-custom-shortcut-form {
   display: grid;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   align-items: start;
 }
 
-.terminal-custom-shortcut-form input {
+.terminal-custom-shortcut-form select,
+.terminal-custom-shortcut-form input:not([type=checkbox]) {
   width: 100%;
   min-width: 0;
   height: 40px;
@@ -477,7 +480,7 @@ a {
   background: #0f1419;
   color: #eef3f8;
   font: inherit;
-  font-size: 13px;
+  font-size: 16px;
 }
 
 .terminal-custom-shortcut-form input:focus {
@@ -493,6 +496,9 @@ a {
 
 .terminal-shortcut-row {
   display: flex;
+  flex: none;
+  user-select: none;
+  -webkit-user-select: none;
   align-items: center;
   gap: 6px;
   min-height: 42px;
@@ -511,7 +517,7 @@ a {
   overscroll-behavior-x: contain;
   padding-bottom: 1px;
   scrollbar-width: none;
-  touch-action: pan-x;
+  touch-action: pan-y pinch-zoom;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -583,6 +589,67 @@ a {
   border-color: transparent;
   color: #c1daee;
 }
+
+.terminal-shortcut-row > .direction-pad {
+  display: grid;
+  place-items: center;
+  position: relative;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  border-color: #426781;
+  background: #243c4f;
+  color: #c4e5ff;
+  cursor: grab;
+}
+
+.direction-pad[data-direction] svg { color: #7192a8; }
+.direction-pad .chosen { stroke: #78ffce; stroke-width: 3; }
+.direction-pad span {
+  position: absolute;
+  font-size: 10px;
+  line-height: 12px;
+  background: #243c4f;
+  color: #78ffce;
+}
+
+.shortcut-copy { scroll-snap-align: end; }
+.shortcut-tabs, .shortcut-modifiers, .shortcut-save {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.shortcut-tabs button, .shortcut-modifiers button {
+  flex: 1;
+  height: 40px;
+  border: 1px solid #304553;
+  border-radius: 7px;
+  background: #182631;
+  color: #c1daee;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.shortcut-tabs [aria-pressed="true"], .shortcut-modifiers [aria-pressed="true"] {
+  color: #effff9;
+  background: #205245;
+  border-color: #51a58a;
+}
+.shortcut-modifiers select { flex: 1.6; }
+.terminal-custom-shortcut-form output, .terminal-custom-shortcut-form small {
+  color: #a8c6dd;
+  font: 13px/1.5 monospace;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.terminal-custom-shortcut-form label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 32px;
+  font-size: 14px;
+}
+.terminal-custom-shortcut-form input[type=checkbox] { width: 18px; height: 18px; }
 
 .terminal-shortcut-row > .terminal-toolbar-button[aria-expanded="true"] {
   background: #29465b;

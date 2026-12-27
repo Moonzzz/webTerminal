@@ -27,6 +27,13 @@ test('mobile layout keeps toolbar below terminal without covering xterm', async 
 });
 
 test('shortcut bar supports horizontal drag without sending shortcut', { tag: '@cdp' }, async ({ page }) => {
+  await page.locator('.xterm-helper-textarea').focus();
+  await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+  const fixed = page.locator('.terminal-shortcut-row > button');
+  await expect(fixed).toHaveText(['', '粘贴', '设置']);
+  const positions = () => fixed.evaluateAll(buttons => buttons.map(b => b.getBoundingClientRect().left));
+  const initial = await positions();
+  const grid = await getTerminalRows(page);
   const shortcutScroll = page.locator('.terminal-shortcut-scroll');
   const before = await shortcutScroll.evaluate((element) => ({
     left: element.scrollLeft,
@@ -40,11 +47,15 @@ test('shortcut bar supports horizontal drag without sending shortcut', { tag: '@
     from: { x: box.x + box.width - 30, y: box.y + box.height / 2 },
     to: { x: box.x + 30, y: box.y + box.height / 2 },
     steps: 8,
+    durationMs: 350,
   });
 
   await expect
     .poll(() => shortcutScroll.evaluate((element) => element.scrollLeft))
     .toBeGreaterThan(before.left + 20);
+  expect(await positions()).toEqual(initial);
+  expect(await getTerminalRows(page)).toBe(grid);
+  await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
 
   await expect.poll(async () => (await readFixtureState()).inputs.length).toBe(0);
 });
@@ -170,13 +181,14 @@ test('粘贴经真实 SSH 发送且复制模式包含终端历史', async ({ pag
 test('自定义快捷键刷新后保留并经真实 SSH 发送', async ({ page }) => {
   const text = 'WEBTERMINAL_ACCEPTANCE_SHORTCUT';
   await page.getByRole('button', { name: '自定义快捷键', exact: true }).tap();
+  await page.getByRole('button', { name: '文本', exact: true }).tap();
   await page.getByLabel('自定义快捷键名称', { exact: true }).fill('验收');
   await page.getByLabel('自定义快捷键发送内容', { exact: true }).fill(text);
   await page.getByRole('button', { name: '添加', exact: true }).tap();
   await page.getByRole('button', { name: '验收 上移', exact: true }).tap();
   const labels = page.locator('.terminal-shortcut-button');
   const order = await labels.allTextContents();
-  expect(order.slice(-2)).toEqual(['验收', 'Right']);
+  expect(order.slice(-2)).toEqual(['验收', 'End']);
   const active = page.locator('.terminal-shortcut-editor-item:has(:checked, .terminal-shortcut-custom-summary)');
   await expect(active.locator('span')).toHaveText(order);
   await page.getByRole('button', { name: '完成', exact: true }).tap();
@@ -313,6 +325,7 @@ test('SSH 进程退出前的最后输出在连接关闭后仍完整显示', { ta
   await expect(page.getByRole('status')).toContainText('连接已断开');
   await expect(page.locator('.terminal-container')).toHaveAttribute('data-ready', 'true');
   await expect(page.locator('.xterm-helper-textarea')).toHaveJSProperty('readOnly', true);
+  await expect(page.locator('.direction-pad')).toBeDisabled();
   await expect(page.getByRole('button', { name: '打开粘贴输入' })).toBeDisabled();
   const before = await getFirstVisibleFixtureLine(page);
   await touchDrag(page, { from: { x: 160, y: 140 }, to: { x: 160, y: 380 }, steps: 6 });
@@ -681,6 +694,7 @@ test('横屏短视口保留终端、编辑器与快捷栏，旋转后重新计�
   const row = page.locator('.terminal-shortcut-row');
   await expect(row).toBeInViewport({ ratio: 1 });
   await expect(page.locator('.terminal-container')).toBeVisible();
+  await page.getByRole('button', { name: '组合键', exact: true }).tap();
   await page.getByLabel('自定义快捷键名称', { exact: true }).tap();
   await expect(page.getByLabel('自定义快捷键名称', { exact: true })).toHaveCSS('font-size', '16px');
   await page.getByRole('button', { name: '打开粘贴输入' }).tap();
@@ -1033,3 +1047,111 @@ async function dispatchTouch(
 function lerp(start: number, end: number, progress: number) {
   return start + (end - start) * progress;
 }
+
+test('四向拖动仅在释放时发送并支持取消与应用模式', { tag: '@cdp' }, async ({ page }, info) => {
+  const pad = page.locator('.direction-pad');
+  await page.locator('.xterm-screen').tap();
+  const { x, y, width, height } = await getBox(pad);
+  const cx = x + width / 2;
+  const cy = y + height / 2;
+  const inputs = async () => (await readFixtureState()).inputs.join('');
+  const client = await page.context().newCDPSession(page);
+  await pad.tap();
+  await dispatchTouch(client, 'touchStart', cx, cy);
+  await dispatchTouch(client, 'touchMove', cx - 64, cy);
+  await expect(pad).toHaveAttribute('data-direction', 'arrow-left');
+  await client.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx, cy - 45);
+  await page.mouse.move(cx, cy);
+  await page.mouse.up();
+  expect(await inputs()).toBe('');
+  let expected = '';
+  for (const [dx, dy, code] of [[0, -50, 'A'], [0, 22, 'B'], [64, 0, 'C'], [-64, 0, 'D']] as const) {
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + dx, cy + dy, { steps: 5 });
+    if (code === 'A') await page.screenshot({ path: info.outputPath('direction.png') });
+    expect(await inputs()).toBe(expected);
+    await page.mouse.up();
+    expected += '\x1b[' + code;
+    await expect.poll(inputs).toBe(expected);
+  }
+  await emitFixtureOutput('\x1b[?1hAPP_CURSOR');
+  await waitForTerminalText(page, 'APP_CURSOR');
+  await dispatchTouch(client, 'touchStart', cx, cy);
+  await dispatchTouch(client, 'touchMove', cx, cy - 60);
+  await dispatchTouch(client, 'touchEnd', 0, 0);
+  await client.detach();
+  await expect.poll(inputs).toBe(expected + '\x1bOA');
+  await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+  await pad.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(inputs).toBe(expected + '\x1bOA\x1bOD');
+});
+
+test('手机组合器预览、限制和发送与编辑隔离', async ({ page }, info) => {
+  const press = (name: string) => page.getByRole('button', { name, exact: true }).tap();
+  await press('自定义快捷键');
+  await expect(page.locator('.direction-pad')).toBeDisabled();
+  await press('组合键');
+  await press('Shift');
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('无法可靠区分');
+  await expect(page.getByRole('button', { name: '添加' })).toBeDisabled();
+  await page.getByLabel('主键').selectOption('F5');
+  await expect(page.locator('output')).toHaveText('发送 \\x1b[15;6~');
+  await page.screenshot({ path: info.outputPath('composer.png') });
+  await press('添加');
+  await press('文本');
+  await page.getByLabel('自定义快捷键发送内容').fill('pwd');
+  await page.getByLabel('发送后按 Enter').check();
+  await press('添加');
+  await press('高级');
+  await page.getByLabel('自定义快捷键发送内容').fill('\\xG');
+  await expect(page.getByRole('button', { name: '添加' })).toBeDisabled();
+  await page.getByLabel('自定义快捷键发送内容').fill('\\e[3~');
+  await page.getByLabel('自定义快捷键名称').fill('删除字符');
+  await press('添加');
+  expect((await readFixtureState()).inputs).toEqual([]);
+  await press('完成');
+  await press('Ctrl+Shift+F5');
+  await press('pwd');
+  await press('删除字符');
+  await expect.poll(async () => (await readFixtureState()).inputs.join('')).toBe('\x1b[15;6~pwd\r\x1b[3~');
+});
+
+test('方向拖动中失焦、打开设置或断线均取消本次输入', async ({ page }) => {
+  const pad = page.locator('.direction-pad');
+  const startDrag = async () => {
+    const { x, y, width, height } = await getBox(pad);
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2, y - 35);
+    await expect(pad).toHaveAttribute('data-direction', 'arrow-up');
+  };
+  const finishCancelled = async () => {
+    await expect(pad).not.toHaveAttribute('data-direction', /.+/);
+    await page.mouse.up();
+  };
+
+  await startDrag();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await finishCancelled();
+
+  await startDrag();
+  await page.getByRole('button', { name: '自定义快捷键', exact: true }).press('Enter');
+  await expect(pad).toBeDisabled();
+  await finishCancelled();
+  await page.keyboard.press('Escape');
+  await expect(pad).toBeEnabled();
+  await pad.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(async () => (await readFixtureState()).inputs.join('')).toBe('\x1b[C');
+
+  await startDrag();
+  await emitFixtureOutput('\r\nEND_DURING_DRAG', true);
+  await expect(pad).toBeDisabled();
+  await finishCancelled();
+  expect((await readFixtureState()).inputs.join('')).toBe('\x1b[C');
+});

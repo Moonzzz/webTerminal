@@ -254,6 +254,49 @@ test('Android Chrome Gboard and SSH in one live session', async ({ baseURL, requ
       expect(final.sessionsOpened).toBe(1);
       expect(final.windowChanges.every(size => size.cols === cols)).toBe(true);
     });
+
+    // Use the physical Gboard viewport, not Playwright's emulated touchscreen.
+    const fixed = page.locator('.terminal-shortcut-row > button');
+    const positions = () => fixed.evaluateAll(buttons => buttons.map(b => b.getBoundingClientRect().left));
+    const original = await positions();
+    const grid = await layout(page);
+    const point = async (selector: string, fraction = 0.5) => {
+      const box = (await page.locator(selector).boundingBox())!;
+      return { x: Math.round((box.x + box.width * fraction) * 2.625),
+        y: Math.round(279 + (box.y + box.height / 2) * 2.625) };
+    };
+    const stable = async () => {
+      expect(await positions()).toEqual(original);
+      await expect(page.locator('.xterm-helper-textarea')).toBeFocused();
+      expect(await keyboardOpen()).toBe(true);
+      const after = await layout(page);
+      expect(after.screen).toEqual(grid.screen);
+      expect(after.bar).toEqual(grid.bar);
+      expect(after.rows).toBe(grid.rows);
+    };
+    await check('Native Tab tap keeps Gboard open', async () => {
+      await device.input.tap(await point('.terminal-shortcut-button[aria-label="Tab"]'));
+      await expect.poll(async () => (await state()).inputs.join('')).toBe('hello 你好\t');
+      await stable();
+    });
+    await check('Native shortcut swipe keeps Gboard and fixed actions in place', async () => {
+      const from = await point('.terminal-shortcut-scroll', 0.85);
+      const to = await point('.terminal-shortcut-scroll', 0.15);
+      await device.input.swipe(from, [from, to], 70);
+      const scroll = page.locator('.terminal-shortcut-scroll');
+      await expect.poll(() => scroll.evaluate(el => el.scrollLeft)).toBeGreaterThan(20);
+      await stable();
+      expect((await state()).inputs.join('')).toBe('hello 你好\t');
+      await capture('toolbar-scrolled');
+    });
+    await check('Native direction gesture sends once without hiding Gboard', async () => {
+      const from = await point('.direction-pad');
+      await device.input.tap(from);
+      await device.input.swipe(from, [from, { x: from.x, y: from.y - 180 }], 55);
+      await expect.poll(async () => (await state()).inputs.join('')).toBe('hello 你好\t\x1b[A');
+      await stable();
+      report.toolbar = await state();
+    });
   } catch (error) {
     if (tab) await capture('failure').catch(() => {});
     throw error;
