@@ -1,4 +1,5 @@
 import { writeFile } from 'node:fs/promises';
+import { runCodexChecks } from './codex-checks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { _android, chromium, expect, test, type Browser, type Page } from '@playwright/test';
 import { adb } from './android-device';
@@ -58,7 +59,8 @@ async function sampleFrames(page: Page) {
   });
 }
 
-test('Android Chrome Gboard and SSH in one live session', async ({ baseURL, request }, info) => {
+const codex = process.env.WEBTERMINAL_E2E_CODEX === '1';
+test(codex ? 'Android Chrome Gboard through SSH to offline Codex CLI' : 'Android Chrome Gboard and SSH in one live session', async ({ baseURL, request }, info) => {
   const env = process.env;
   const serial = env.ANDROID_SERIAL!.trim();
   const devices = await _android.devices({ omitDriverInstall: true });
@@ -156,13 +158,17 @@ test('Android Chrome Gboard and SSH in one live session', async ({ baseURL, requ
       await typeKeys(secret.slice(1));
       await expect.poll(async () => await password.inputValue() === secret).toBe(true);
       await page.getByRole('button', { name: '连接', exact: true }).click();
-      await expect(page.locator('.xterm-rows')).toContainText('PROMPT$');
+      await expect(page.locator('.xterm-rows')).toContainText(codex ? 'Ask Codex' : 'PROMPT$', { timeout: 15_000 });
     });
     const rows = page.locator('.xterm-rows');
     await delay(950);
     if (!await keyboardOpen()) await tap(550, 930);
     await expect.poll(keyboardOpen).toBe(true);
     await delay(650);
+    if (codex) {
+      await runCodexChecks({ page, device, fixtureURL, typeKeys, capture, check, report });
+      return;
+    }
     const start = await layout(page);
     report.start = start;
     await check('English commit reaches SSH and echoes', async () => {

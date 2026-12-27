@@ -35,6 +35,39 @@ function guardTerminalInput(container: HTMLElement, term: Terminal, canType: () 
   }
 }
 
+// Gboard can emit a no-edit Process (229) and Enter with one timestamp.
+// xterm 6 samples the editor asynchronously for 229, but clears it synchronously
+// for Enter. The pending sample then reports that clear as a second key (DEL).
+function bindTerminalData(container: HTMLElement, term: Terminal, send: (data: string) => void, signal: AbortSignal) {
+  let processTime: number | undefined;
+  let pairedEnter = false;
+  let pendingDelete = false;
+  const reset = () => {
+    processTime = undefined;
+    pairedEnter = pendingDelete = false;
+  };
+  const options = { capture: true, signal };
+  container.addEventListener('keydown', event => {
+    const previous = processTime;
+    reset();
+    if (event.target !== term.textarea || event.isComposing || !term.textarea?.value) return;
+    if (event.keyCode === 229) processTime = event.timeStamp;
+    if (event.keyCode === 13 && event.timeStamp === previous) {
+      pairedEnter = true;
+      // The 229 timer is already queued. Never swallow a later real Backspace.
+      window.setTimeout(reset, 0);
+    }
+  }, options);
+  container.addEventListener('beforeinput', reset, options);
+  container.addEventListener('input', reset, options);
+  return term.onData(data => {
+    const synthetic = pendingDelete && data === '\x7f';
+    pendingDelete = pairedEnter && data === '\r' && term.textarea?.value === '';
+    pairedEnter = false;
+    if (!synthetic) send(data);
+  });
+}
+
 type Session = {
   onData: (data: string) => void;
   onResize: (size: TerminalDimensions) => void;
@@ -132,7 +165,7 @@ export function createTerminalDisplay(
     listeners.push(bindInputLayout(term, signal));
     layout.setGrid({ term, addon, canResize: interactive, resized: session.onResize });
     guardTerminalInput(container, term, canType, signal);
-    listeners.push(term.onData(session.onData));
+    listeners.push(bindTerminalData(container, term, session.onData, signal));
     listeners.push(registerOsc52ClipboardHandler(term, session.acceptsClipboard));
     gestures = setupTerminalGestures(container, term, mode => canType() || (
       mode === 'history' && owner === 'terminal' && active?.mode === 'readonly' && !document.hidden

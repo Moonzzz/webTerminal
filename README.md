@@ -205,6 +205,31 @@ Find full-screen PNGs and `android-report.json` under
 width and height, visual viewport height and top offset, terminal height, toolbar
 top and cursor top in CSS pixels. The fixture runs no interactive shell or model.
 
+### Offline Codex CLI on Android Chrome
+
+With the same prepared Android environment, a local Codex CLI on PATH
+(verified with 0.179.0), and POSIX Python 3.11+ available as `python3`, run
+
+```bash
+ANDROID_SERIAL=emulator-5554 npm run test:e2e:android:codex
+```
+
+This optional test uses the real CLI in a PTY behind the loopback SSH
+fixture. The CLI starts in an empty temporary directory with a fresh HOME,
+CODEX_HOME and temporary provider key, without a shared daemon. A loopback
+Responses stub returns a fixed 80-line answer and handles title requests
+separately. No production credentials or model are needed. The fixture never
+downloads a CLI, configures the device or accepts first-run prompts.
+
+The test expects the English inline TUI and the `/model`, `/presets` menu
+order of the tested CLI. A release that changes these labels or the Gboard
+layout may need new assertions or tap coordinates. The test checks normal
+Down and history recall. It explicitly enables application cursor mode via
+the SSH fixture for one Up gesture and restores normal mode. This checks
+SS3 handling even though the inline CLI starts in normal mode. See
+`test-results/android-codex/` for device screenshots and the SSH input,
+PTY geometry, prompt and scroll records in `android-report.json`.
+
 ### Terminal state restoration
 
 Each SSH session maintains a headless xterm with the same terminal parsing options as the browser. Reconnecting loads a VT snapshot at its original dimensions, including scrollback, cursor, styles, modes and the active alternate screen. Output, snapshots and resizing are processed in order; live output carries a separate terminal sequence number. Input is enabled after the browser acknowledges parsing the snapshot and the server confirms the requested dimensions. Connection messages appear outside the terminal buffer.

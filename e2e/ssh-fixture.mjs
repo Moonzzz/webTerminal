@@ -1,6 +1,10 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { createServer as createHttpServer } from 'node:http';
 import ssh2 from 'ssh2';
+import { connectCodex, respondOffline } from './codex-offline.mjs';
+
+const codex = process.env.WEBTERMINAL_E2E_CODEX === '1';
+let activeCli;
 
 const { Server: SshServer } = ssh2;
 
@@ -34,6 +38,7 @@ const sshServer = new SshServer({ hostKeys: [hostKey] }, (client) => {
   client.on('ready', () => {
     client.on('session', (accept) => {
       const session = accept();
+      let cli;
 
       session.on('pty', (acceptPty, _rejectPty, info) => {
         state.windowChanges.push({ cols: info.cols, rows: info.rows });
@@ -42,6 +47,7 @@ const sshServer = new SshServer({ hostKeys: [hostKey] }, (client) => {
 
       session.on('window-change', (acceptWindowChange, _rejectWindowChange, info) => {
         state.windowChanges.push({ cols: info.cols, rows: info.rows });
+        cli?.resize({ cols: info.cols, rows: info.rows });
         acceptWindowChange?.();
       });
 
@@ -49,6 +55,11 @@ const sshServer = new SshServer({ hostKeys: [hostKey] }, (client) => {
         const stream = acceptShell();
         latestStream = stream;
         state.sessionsOpened += 1;
+        if (codex) {
+          activeCli?.stop();
+          activeCli = cli = connectCodex(stream, state, httpPort);
+          return;
+        }
         stream.write('WEBTERMINAL_E2E_READY\r\n');
         for (let index = 1; index <= 180; index += 1) {
           stream.write(`WEBTERMINAL_E2E_LINE_${String(index).padStart(3, '0')}\r\n`);
@@ -67,6 +78,8 @@ const sshServer = new SshServer({ hostKeys: [hostKey] }, (client) => {
 
 const httpServer = createHttpServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+
+  if (codex && url.pathname.startsWith('/v1/')) return respondOffline(req, res, state);
 
   if (url.pathname === '/reset' && req.method === 'POST') {
     state.inputs = [];
@@ -127,6 +140,7 @@ function sendJson(res, status, payload) {
 }
 
 function shutdown() {
+  activeCli?.stop();
   httpServer.close();
   sshServer.close();
 }

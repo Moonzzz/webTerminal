@@ -1155,3 +1155,25 @@ test('方向拖动中失焦、打开设置或断线均取消本次输入', async
   await finishCancelled();
   expect((await readFixtureState()).inputs.join('')).toBe('\x1b[C');
 });
+
+test('Gboard 同时发出 Process 和 Enter 时不追加退格，后续真实退格正常发送', async ({ page }) => {
+  const editor = page.locator('.xterm-helper-textarea');
+  await editor.focus();
+  // Reproduce the exact no-edit Android event pair recorded after committing a word.
+  await editor.evaluate(element => {
+    const input = element as HTMLTextAreaElement;
+    input.value = 'hello ';
+    const stamp = performance.now();
+    for (const [key, keyCode] of [['Process', 229], ['Enter', 13]] as const) {
+      for (const type of ['keydown', 'keyup']) {
+        const event = new KeyboardEvent(type, { key, keyCode, bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'timeStamp', { value: stamp });
+        input.dispatchEvent(event);
+      }
+    }
+  });
+  await expect.poll(async () => (await readFixtureState()).inputs.join('')).toBe('\r');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await readFixtureState()).inputs.join('')).toBe('\r\x7f\r');
+});
