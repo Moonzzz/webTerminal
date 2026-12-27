@@ -164,6 +164,39 @@ WebKit and Firefox skip CDP cases. Firefox runs with touch enabled in a narrow
 desktop viewport. The [device checklist](ai-docs/product/terminal-display-architecture.md#回归方法)
 covers Android's on-screen keyboard and other checks that require a system IME.
 
+### Android Chrome system keyboard
+
+Run this optional suite from the project root with an authorized, dedicated
+test device already running. Set `ANDROID_SERIAL` to its exact `adb devices`
+serial. For example, if the test device is listed as `emulator-5554`, run
+
+```bash
+ANDROID_SERIAL=emulator-5554 npm run test:e2e:android
+```
+
+The default Playwright projects and CI do not discover the Android suite.
+The Android command reuses the project runtime and isolated SSH echo fixture.
+It requires an available ADB server and CLI, an unlocked device with Chrome
+first-run setup completed, and the matching Playwright Android driver and test
+instrumentation already on the device. The suite uses `omitDriverInstall`.
+It does not provision dependencies, start an emulator, or accept terms.
+
+The current tap coordinates target portrait Android 14, 1080 × 2400 at 420 dpi,
+gesture navigation, normal font size, and Gboard with US English QWERTY active
+and Simplified Chinese Pinyin next on the globe key. Keep this device dedicated
+to the test and free of overlays. Other layouts require calibration. The suite
+uses a temporary login and SSH password. Only login and target configuration
+use DOM input. Playwright taps the system keyboard for SSH authentication,
+English and Pinyin, swipes the terminal, and closes the keyboard with Back.
+
+One session runs 13 checks including display setup, first-key handling, SSH
+input and echo, cursor movement, scrollback, two keyboard transitions in each
+direction, grid stability, and composition. The SSH column count must stay
+at its session baseline. Find full-screen PNGs and `android-report.json` under
+`test-results/android/`. Frame samples contain elapsed page time in ms, viewport
+width and height, visual viewport height and top offset, terminal height, toolbar
+top and cursor top in CSS pixels. The fixture runs no interactive shell or model.
+
 ### Terminal state restoration
 
 Each SSH session maintains a headless xterm with the same terminal parsing options as the browser. Reconnecting loads a VT snapshot at its original dimensions, including scrollback, cursor, styles, modes and the active alternate screen. Output, snapshots and resizing are processed in order; live output carries a separate terminal sequence number. Input is enabled after the browser acknowledges parsing the snapshot and the server confirms the requested dimensions. Connection messages appear outside the terminal buffer.
