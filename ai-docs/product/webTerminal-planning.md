@@ -84,12 +84,13 @@ webTerminal 是轻量浏览器 SSH 工作台，面向开发、运维和 AI CLI �
 - 前端输入使用 16ms 批量 flush，输入缓冲上限 64KiB。
 - WebSocket 发送缓冲超过阈值时暂停 flush，避免弱网下持续放大。
 - 浏览器应用层 ping、服务端 WebSocket ping 和 SSH keepalive。
-- `ResizeObserver` + `requestAnimationFrame` 合并 resize，自动同步行列到后端。
+- 显示层在页面内统一管理视口、终端网格、滚动和焦点。会话层控制快照与增量顺序，重连时复用渲染实例。
+- CSS 决定宽度，`visualViewport` 提供高度与顶部偏移。`ResizeObserver` 观察终端容器，桌面按帧适配，触屏等待尺寸稳定后再同步行列。
 - Terminal 页面固定占满视口，页面级不滚动，只保留 xterm 内部滚动。
-- SSH 密码输入使用普通文本框配合 CSS 掩码，降低浏览器和密码管理器误填网站密码的概率。
-- SSH 密码提交后自动聚焦 terminal。
+- SSH 密码使用原生密码框，关闭自动纠正，合成结束后才允许提交。
+- 桌面连接后自动聚焦 terminal，触屏端由用户轻点唤起键盘。详见[显示与输入架构复盘](terminal-display-architecture.md)。
 - 后端 SSH 输出使用 `StringDecoder` 流式 UTF-8 解码，避免多字节边框字符跨 chunk 出现乱码。
-- 前端注册 OSC 52 handler，支持 Claude Code CLI 将复制内容写入浏览器剪贴板；Clipboard API 不可用时使用隐藏 textarea 回退。
+- 前端注册 OSC 52 handler，支持远端程序写入浏览器剪贴板。Clipboard API 不可用时通过复制事件回退，保留当前输入框的焦点与选区。
 
 ### 会话恢复
 

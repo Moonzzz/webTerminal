@@ -1,40 +1,27 @@
-import { useCallback, useRef } from 'react';
-import type {
-  FormEvent,
-  RefObject,
-  TouchEvent as ReactTouchEvent,
-} from 'react';
+import type { FormEvent } from 'react';
+import { isUpdatingScreen, type DisplayMode, type InputOwner } from './terminal-display';
 import {
   CUSTOM_SHORTCUT_INPUT_MAX_CHARS,
   CUSTOM_SHORTCUT_LABEL_MAX_CHARS,
 } from './shortcut-storage';
 import {
-  getBuiltInShortcutItemKey,
   getShortcutItemKey,
   getShortcutItemView,
   SHORTCUT_ACTIONS,
 } from './shortcut-actions';
 import type {
   BuiltInShortcutItem,
-  CustomShortcutItem,
   ShortcutActionId,
   ShortcutItem,
 } from './types';
-
-const SHORTCUT_TOUCH_MOVE_TOLERANCE_PX = 10;
-
-type ShortcutPressOptions = {
-  preserveFocus?: boolean;
-};
 
 type MobileTerminalToolbarProps = {
   shortcutItems: readonly ShortcutItem[];
   customShortcutError: string;
   customShortcutInput: string;
   customShortcutLabel: string;
-  isEditorOpen: boolean;
-  isPasteOpen: boolean;
-  pasteInputRef: RefObject<HTMLTextAreaElement | null>;
+  panel: Exclude<InputOwner, 'password'>;
+  mode: DisplayMode;
   pasteText: string;
   onAddCustomShortcut: (event: FormEvent<HTMLFormElement>) => void;
   onClosePaste: () => void;
@@ -47,7 +34,7 @@ type MobileTerminalToolbarProps = {
   onPasteTextChange: (value: string) => void;
   onRemoveCustomShortcut: (itemId: string) => void;
   onResetShortcuts: () => void;
-  onShortcutPress: (item: ShortcutItem, options?: ShortcutPressOptions) => void;
+  onShortcutPress: (item: ShortcutItem) => void;
   onToggleEditor: () => void;
   onToggleShortcut: (actionId: ShortcutActionId) => void;
 };
@@ -57,9 +44,8 @@ export function MobileTerminalToolbar({
   customShortcutError,
   customShortcutInput,
   customShortcutLabel,
-  isEditorOpen,
-  isPasteOpen,
-  pasteInputRef,
+  panel,
+  mode,
   pasteText,
   onAddCustomShortcut,
   onClosePaste,
@@ -76,97 +62,27 @@ export function MobileTerminalToolbar({
   onToggleEditor,
   onToggleShortcut,
 }: MobileTerminalToolbarProps) {
-  const shortcutScrollRef = useRef<HTMLDivElement | null>(null);
-  const shortcutTouchRef = useRef<{
-    itemKey: string;
-    startX: number;
-    startY: number;
-    lastX: number;
-    moved: boolean;
-  } | null>(null);
-  const lastShortcutTouchAtRef = useRef(0);
+  const isEditorOpen = panel === 'editor';
+  const isPasteOpen = panel === 'paste';
   const selectedBuiltInIds = new Set(
     shortcutItems
       .filter((item): item is BuiltInShortcutItem => item.type === 'built-in')
       .map((item) => item.actionId)
   );
-  const customItems = shortcutItems.filter(
-    (item): item is CustomShortcutItem => item.type === 'custom'
-  );
-
-  const handleShortcutTouchStart = useCallback(
-    (event: ReactTouchEvent<HTMLButtonElement>, itemKey: string) => {
-      if (event.touches.length !== 1) {
-        shortcutTouchRef.current = null;
-        return;
-      }
-
-      const touch = event.touches[0];
-      shortcutTouchRef.current = {
-        itemKey,
-        startX: touch.clientX,
-        startY: touch.clientY,
-        lastX: touch.clientX,
-        moved: false,
-      };
-    },
-    []
-  );
-
-  const handleShortcutTouchMove = useCallback((event: ReactTouchEvent<HTMLButtonElement>) => {
-    const current = shortcutTouchRef.current;
-    if (!current || event.touches.length !== 1) {
-      shortcutTouchRef.current = null;
-      return;
-    }
-
-    const touch = event.touches[0];
-    const deltaX = touch.clientX - current.lastX;
-    current.lastX = touch.clientX;
-
-    if (
-      Math.abs(touch.clientX - current.startX) > SHORTCUT_TOUCH_MOVE_TOLERANCE_PX ||
-      Math.abs(touch.clientY - current.startY) > SHORTCUT_TOUCH_MOVE_TOLERANCE_PX
-    ) {
-      current.moved = true;
-    }
-
-    if (current.moved) {
-      const scrollContainer = event.currentTarget.closest<HTMLElement>('.terminal-shortcut-scroll');
-      if (scrollContainer) {
-        scrollContainer.scrollLeft -= deltaX;
-      }
-      event.preventDefault();
-    }
-  }, []);
-
-  const handleShortcutTouchEnd = useCallback(
-    (event: ReactTouchEvent<HTMLButtonElement>, item: ShortcutItem, itemKey: string) => {
-      const current = shortcutTouchRef.current;
-      shortcutTouchRef.current = null;
-
-      if (!current || current.itemKey !== itemKey || current.moved) {
-        lastShortcutTouchAtRef.current = Date.now();
-        return;
-      }
-
-      event.preventDefault();
-      lastShortcutTouchAtRef.current = Date.now();
-      onShortcutPress(item, { preserveFocus: true });
-    },
-    [onShortcutPress]
-  );
-
-  const handleShortcutTouchCancel = useCallback(() => {
-    shortcutTouchRef.current = null;
-  }, []);
+  // Selected built-in and custom keys share the exact order shown on the bar.
+  const editorItems = isEditorOpen ? [
+    ...shortcutItems,
+    ...SHORTCUT_ACTIONS
+      .filter(action => !selectedBuiltInIds.has(action.id))
+      .map((action): BuiltInShortcutItem => ({ type: 'built-in', actionId: action.id })),
+  ] : [];
 
   return (
-    <div className="mobile-terminal-bar" aria-label="Terminal 快捷键栏">
+    <div className="mobile-terminal-bar" aria-label="Terminal 快捷键栏" inert={panel === 'copy'}>
       {isPasteOpen ? (
         <form className="terminal-paste-panel" onSubmit={onPasteSubmit}>
           <textarea
-            ref={pasteInputRef}
+            data-terminal-focus
             className="terminal-paste-input"
             aria-label="粘贴输入"
             value={pasteText}
@@ -180,7 +96,7 @@ export function MobileTerminalToolbar({
             <button type="button" className="terminal-toolbar-button" onClick={onClosePaste}>
               关闭
             </button>
-            <button type="submit" className="terminal-toolbar-button terminal-toolbar-primary">
+            <button type="submit" disabled={mode !== 'interactive'} className="terminal-toolbar-button terminal-toolbar-primary">
               发送
             </button>
           </div>
@@ -188,75 +104,52 @@ export function MobileTerminalToolbar({
       ) : null}
 
       {isEditorOpen ? (
-        <div className="terminal-shortcut-editor" role="dialog" aria-label="自定义快捷键">
+        <div className="terminal-shortcut-editor" role="dialog" aria-label="自定义快捷键" data-terminal-focus tabIndex={-1}>
           <div className="terminal-shortcut-editor-actions">
+            <strong>快捷键</strong>
             <button type="button" className="terminal-toolbar-button" onClick={onResetShortcuts}>
               恢复默认
             </button>
+            <button type="button" className="terminal-toolbar-button" onClick={onToggleEditor}>
+              完成
+            </button>
           </div>
           <div className="terminal-shortcut-editor-list">
-            {SHORTCUT_ACTIONS.map((action) => {
-              const selected = selectedBuiltInIds.has(action.id);
-              const itemKey = getBuiltInShortcutItemKey(action.id);
-              const index = shortcutItems.findIndex((item) => getShortcutItemKey(item) === itemKey);
-
-              return (
-                <div key={action.id} className="terminal-shortcut-editor-item">
-                  <label className="terminal-shortcut-toggle">
-                    <input
-                      type="checkbox"
-                      checked={selected}
-                      onChange={() => onToggleShortcut(action.id)}
-                    />
-                    <span>{action.label}</span>
-                  </label>
-                  <button
-                    type="button"
-                    className="terminal-shortcut-order-button"
-                    disabled={!selected || index <= 0}
-                    aria-label={`${action.description} 上移`}
-                    onClick={() => onMoveShortcut(itemKey, -1)}
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    className="terminal-shortcut-order-button"
-                    disabled={!selected || index < 0 || index >= shortcutItems.length - 1}
-                    aria-label={`${action.description} 下移`}
-                    onClick={() => onMoveShortcut(itemKey, 1)}
-                  >
-                    ↓
-                  </button>
-                </div>
-              );
-            })}
-            {customItems.map((item) => {
+            {editorItems.map((item, index) => {
+              const view = getShortcutItemView(item);
+              if (!view) return null;
               const itemKey = getShortcutItemKey(item);
-              const index = shortcutItems.findIndex(
-                (candidate) => getShortcutItemKey(candidate) === itemKey
-              );
+              const selected = index < shortcutItems.length;
 
               return (
-                <div
-                  key={item.id}
-                  className="terminal-shortcut-editor-item terminal-shortcut-editor-item-custom"
-                >
-                  <div className="terminal-shortcut-custom-summary">
-                    <span>{item.label}</span>
-                    <button
-                      type="button"
-                      className="terminal-shortcut-remove-button"
-                      onClick={() => onRemoveCustomShortcut(item.id)}
-                    >
-                      删除
-                    </button>
-                  </div>
+                <div key={itemKey} className="terminal-shortcut-editor-item">
+                  {item.type === 'custom' ? (
+                    <div className="terminal-shortcut-custom-summary">
+                      <span>{item.label}</span>
+                      <button
+                        type="button"
+                        className="terminal-shortcut-remove-button"
+                        aria-label={`${item.label} 删除`}
+                        onClick={() => onRemoveCustomShortcut(item.id)}
+                      >
+                        删除
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="terminal-shortcut-toggle">
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        onChange={() => onToggleShortcut(item.actionId)}
+                      />
+                      <span>{view.label}</span>
+                    </label>
+                  )}
                   <button
                     type="button"
                     className="terminal-shortcut-order-button"
-                    disabled={index <= 0}
-                    aria-label={`${item.label} 上移`}
+                    disabled={!selected || index === 0}
+                    aria-label={`${view.description} 上移`}
                     onClick={() => onMoveShortcut(itemKey, -1)}
                   >
                     ↑
@@ -264,8 +157,8 @@ export function MobileTerminalToolbar({
                   <button
                     type="button"
                     className="terminal-shortcut-order-button"
-                    disabled={index < 0 || index >= shortcutItems.length - 1}
-                    aria-label={`${item.label} 下移`}
+                    disabled={index >= shortcutItems.length - 1}
+                    aria-label={`${view.description} 下移`}
                     onClick={() => onMoveShortcut(itemKey, 1)}
                   >
                     ↓
@@ -304,7 +197,7 @@ export function MobileTerminalToolbar({
       ) : null}
 
       <div className="terminal-shortcut-row">
-        <div ref={shortcutScrollRef} className="terminal-shortcut-scroll" aria-label="快捷键">
+        <div className="terminal-shortcut-scroll" aria-label="快捷键，可左右滑动">
           {shortcutItems.map((item) => {
             const view = getShortcutItemView(item);
             if (!view) return null;
@@ -316,19 +209,11 @@ export function MobileTerminalToolbar({
                 type="button"
                 className="terminal-shortcut-button"
                 aria-label={view.description}
+                title={view.description}
                 tabIndex={-1}
-                onClick={(event) => {
-                  if (Date.now() - lastShortcutTouchAtRef.current < 700) {
-                    event.preventDefault();
-                    return;
-                  }
-
-                  onShortcutPress(item);
-                }}
-                onTouchStart={(event) => handleShortcutTouchStart(event, itemKey)}
-                onTouchMove={handleShortcutTouchMove}
-                onTouchEnd={(event) => handleShortcutTouchEnd(event, item, itemKey)}
-                onTouchCancel={handleShortcutTouchCancel}
+                disabled={panel !== 'terminal' || mode !== 'interactive'}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => onShortcutPress(item)}
               >
                 {view.label}
               </button>
@@ -339,6 +224,7 @@ export function MobileTerminalToolbar({
           type="button"
           className="terminal-toolbar-button"
           aria-label="选择 terminal 文本"
+          disabled={isUpdatingScreen(mode)}
           onClick={onOpenCopy}
         >
           选择
@@ -347,6 +233,9 @@ export function MobileTerminalToolbar({
           type="button"
           className="terminal-toolbar-button"
           aria-label="打开粘贴输入"
+          aria-expanded={isPasteOpen}
+          disabled={mode === 'readonly'}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={onOpenPaste}
         >
           粘贴

@@ -115,6 +115,55 @@ address.
 - After the browser disconnects or refreshes, the terminal can reconnect to the in-memory SSH session within the resume window and restore the current screen and bounded scrollback using `@xterm/headless` and `@xterm/addon-serialize`, then continue with live output.
 - Development uses `node --import tsx` for the TypeScript backend; production runs compiled JavaScript from `dist/backend`.
 
+### Touch and keyboard controls
+
+Tap the terminal to open the mobile keyboard. Swipe vertically to browse shell
+history, or horizontally on the shortcut row to reach more keys. In mouse-aware
+applications, swipes send wheel events at the touch position. On an alternate
+screen without wheel tracking, a vertical swipe sends one Page Up or Page Down.
+If your Codex CLI version supports it, `codex --no-alt-screen` keeps output in
+the normal terminal history. A multiplexer can still override scrolling.
+
+Long-press the terminal to select text. The paste and shortcut panels also
+accept Escape to close. Closing a panel on a touch screen leaves the keyboard
+closed until you tap the terminal. After a disconnect you can still scroll
+local history and copy text.
+
+If SSH rejects authentication, the page keeps the destination and returns
+focus to an empty password field. It waits for a new submission before retrying.
+
+The toolbar follows the visible height during keyboard animation. CSS controls
+width. The terminal grid changes only after the container settles on touch
+devices. See the [display and input architecture](ai-docs/product/terminal-display-architecture.md)
+for ownership, resize rules and device checks.
+
+### Terminal regression tests
+
+For Google Chrome acceptance, set `WEBTERMINAL_E2E_CHROME_PATH` to the full
+path of your Chrome or Chrome for Testing executable. Without the override,
+the mobile suite uses Playwright's bundled browser.
+
+```bash
+npm test
+npx playwright install chromium
+npm run test:e2e:mobile
+```
+
+For optional cross-browser checks, run the following commands.
+
+```bash
+npx playwright install webkit firefox
+npm run test:e2e:webkit
+npm run test:e2e:firefox
+```
+
+Each browser suite builds the app and starts an isolated SSH fixture on
+loopback. Run the suites sequentially because they share the same ports.
+Chromium also tests raw touch sequences and viewport changes through CDP.
+WebKit and Firefox skip CDP cases. Firefox runs with touch enabled in a narrow
+desktop viewport. The [device checklist](ai-docs/product/terminal-display-architecture.md#回归方法)
+covers Android's on-screen keyboard and other checks that require a system IME.
+
 ### Terminal state restoration
 
 Each SSH session maintains a headless xterm with the same terminal parsing options as the browser. Reconnecting loads a VT snapshot at its original dimensions, including scrollback, cursor, styles, modes and the active alternate screen. Output, snapshots and resizing are processed in order; live output carries a separate terminal sequence number. Input is enabled after the browser acknowledges parsing the snapshot and the server confirms the requested dimensions. Connection messages appear outside the terminal buffer.
@@ -134,8 +183,12 @@ The restoration components have separate ownership:
 | `terminal-session.ts` | SSH lifetime, current attachment, restore phases and expiry |
 | `terminal-state.ts` | Ordered terminal parsing, snapshots and sequence boundaries |
 | `secure-terminal-transport.ts` | Bounded secure send/receive queues and socket lifetime |
-| `terminal-restore-controller.ts` | Snapshot/live parsing, dimensions and input permissions |
-| `useTerminalSession.ts` | Terminal/DOM lifetime and React bindings |
+| `terminal-restore-controller.ts` | Snapshot/live parsing order, size negotiation and input permissions |
+| `useTerminalSession.ts` | Session and transport lifetime, suspension and reconnection |
+| `useTerminalDisplay.ts` | Page lifetime and exclusive panel state in React |
+| `terminal-display.ts` | Browser xterm, input ownership, focus, clipboard and gesture lifetime |
+| `terminal-layout.ts` | Visual viewport, container measurement and grid changes |
+| `touch-scroll.ts` | Touch recognition and dispatch to local history, mouse wheel or paging |
 
 Attachments progress through `snapshotting → awaiting-ready → resizing → interactive`. Every input, reply and queued resize is checked against the current attachment. Historical snapshot parsing suppresses replies and clipboard effects; live query replies during restoration use `terminal-reply` with the current restore ID, while user input stays disabled until `restored`. Input that arrives at the server during restoration is intentionally discarded, including in-flight input sent before the browser sees a replacement snapshot; commands are never replayed after recovery.
 

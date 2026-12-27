@@ -10,6 +10,8 @@ summary: 移动端 terminal 架构收敛与运行时 E2E 修复方案，目标�
 
 # 移动端 Terminal 架构收敛与运行时 E2E 修复方案
 
+> 本文保留历史设计与取舍。当前视口、尺寸、手势与焦点的分工见[终端显示与输入架构](terminal-display-architecture.md)。
+
 ## 原始目标
 
 本轮修复目标：

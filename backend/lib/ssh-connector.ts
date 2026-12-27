@@ -18,7 +18,7 @@ export type SshConnectorParams = {
   keepaliveCountMax: number;
   onStatus: (message: string) => void;
   onOutput: (data: string) => void;
-  onError: (message: string) => void;
+  onError: (message: string, code?: 'ssh-authentication') => void;
   onClose: () => void;
 };
 
@@ -45,7 +45,8 @@ export class SshConnector {
         this.openShell();
       })
       .on('error', (err) => {
-        this.params.onError(`SSH error: ${err.message}`);
+        this.params.onError(`SSH error: ${err.message}`,
+          err.level === 'client-authentication' ? 'ssh-authentication' : undefined);
         this.close();
       })
       .on('close', () => {

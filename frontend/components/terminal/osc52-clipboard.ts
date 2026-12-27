@@ -52,28 +52,21 @@ async function writeTextToClipboard(text: string) {
     // Fall back to the legacy copy path below when the async Clipboard API is denied.
   }
 
-  copyTextWithHiddenTextarea(text);
-}
-
-function copyTextWithHiddenTextarea(text: string) {
-  const activeElement = document.activeElement;
-  const textarea = document.createElement('textarea');
-  textarea.value = text;
-  textarea.setAttribute('readonly', 'true');
-  textarea.style.position = 'fixed';
-  textarea.style.left = '-9999px';
-  textarea.style.top = '0';
-  textarea.style.opacity = '0';
-
-  document.body.appendChild(textarea);
+  // Copy through the event itself. Selecting a temporary textarea would
+  // dismiss the mobile keyboard and steal any ongoing IME composition.
+  function handleCopy(event: ClipboardEvent) {
+    if (!event.clipboardData) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    event.clipboardData.setData('text/plain', text);
+  }
+  document.addEventListener('copy', handleCopy, true);
   try {
-    textarea.select();
     document.execCommand('copy');
+  } catch {
+    // The legacy API can also be blocked or unavailable. Clipboard policy must
+    // not reject the xterm parser's write and stall subsequent SSH output.
   } finally {
-    textarea.remove();
-
-    if (activeElement instanceof HTMLElement) {
-      activeElement.focus({ preventScroll: true });
-    }
+    document.removeEventListener('copy', handleCopy, true);
   }
 }

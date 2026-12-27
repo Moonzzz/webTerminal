@@ -10,6 +10,8 @@ summary: webTerminal 移动端 terminal 支持方案探索，覆盖底部快捷�
 
 # 移动端 Terminal 支持
 
+> 本文保留历史设计与取舍。当前视口、尺寸、手势与焦点的分工见[终端显示与输入架构](terminal-display-architecture.md)。
+
 ## 原始需求
 
 在 terminal 页面增加移动端支持：

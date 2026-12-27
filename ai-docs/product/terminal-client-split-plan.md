@@ -10,6 +10,8 @@ summary: TerminalClient.tsx 拆解探索方案，定义职责边界、目标文�
 
 # TerminalClient.tsx 拆解探索方案
 
+> 本文保留历史设计与取舍。当前视口、尺寸、手势与焦点的分工见[终端显示与输入架构](terminal-display-architecture.md)。
+
 ## 背景
 
 `TerminalClient.tsx` 当前约 1475 行，已经同时承担这些职责：

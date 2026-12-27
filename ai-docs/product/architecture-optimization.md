@@ -52,7 +52,11 @@ Allowed SSH target
 | `backend/lib/ssh-connector.ts` | `ssh2` 连接、shell、输入、resize、keepalive、UTF-8 流式解码 | SSH 实现库隔离良好 |
 | `backend/lib/config.ts` | `server.json` 读取、环境变量占位、allowList 解析 | 简单有效，缺少生产安全断言 |
 | `frontend/components/TerminalClient.tsx` | SSH 密码与终端界面交互 | 界面容器 |
-| `frontend/components/terminal/useTerminalSession.ts` | xterm 与 DOM 生命周期、组件组装、React 状态绑定 | 不持有加解密队列或恢复状态机 |
+| `frontend/components/terminal/useTerminalSession.ts` | 连接、挂起、恢复与状态提示 | 依赖显示接口，不持有 xterm 或 DOM 节点 |
+| `frontend/components/terminal/useTerminalDisplay.ts` | 页面挂载、互斥面板与 React 绑定 | DOM 提交后同步输入焦点 |
+| `frontend/components/terminal/terminal-display.ts` | xterm 实例、输入与焦点、手势、剪贴板生命周期 | 通过 `TerminalSurface` 向恢复层提供有限接口 |
+| `frontend/components/terminal/terminal-layout.ts` | 视口事件、字体测量、网格与远端尺寸同步 | [终端显示与输入架构](terminal-display-architecture.md) |
+| `frontend/components/terminal/touch-scroll.ts` | 长按、主屏历史、滚轮和备用屏翻页 | 只对本地历史应用惯性 |
 | `frontend/components/terminal/terminal-restore-controller.ts` | 快照与增量解析、尺寸屏障、输入权限 | 与传输和 React 分离 |
 | `frontend/components/terminal/secure-terminal-transport.ts` | 有界加密收发队列、输入缓冲、连接生命周期 | 不解释终端协议状态 |
 | `frontend/lib/secure-channel.ts` | 浏览器 Web Crypto 客户端 | 与后端协议重复但当前可接受 |

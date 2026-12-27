@@ -80,8 +80,8 @@ export class ManagedTerminalSession implements TerminalSessionHandle {
       keepaliveCountMax: this.params.settings.keepaliveCountMax,
       onStatus: (message) => this.sendJson({ type: 'status', message }),
       onOutput: (data) => this.sendOutput(data),
-      onError: (message) => {
-        this.sendJson({ type: 'error', message });
+      onError: (message, code) => {
+        this.sendJson({ type: 'error', message, code });
         this.close();
       },
       onClose: () => this.finish(),

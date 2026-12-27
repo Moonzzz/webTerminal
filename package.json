@@ -10,6 +10,8 @@
     "dev": "node scripts/dev.mjs",
     "test": "node --import tsx --test tests/*.test.ts",
     "test:e2e:mobile": "playwright test --project=mobile-chromium",
+    "test:e2e:webkit": "playwright test --project=mobile-webkit",
+    "test:e2e:firefox": "playwright test --project=firefox-touch",
     "build": "npm run typecheck && npm run build:frontend && npm run build:backend",
     "build:frontend": "next build frontend",
     "build:backend": "node -e \"require('node:fs').rmSync('dist/backend',{recursive:true,force:true})\" && tsc -p tsconfig.backend.json",

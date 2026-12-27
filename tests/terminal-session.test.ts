@@ -50,8 +50,25 @@ function fixture() {
   return { session, inputs, sizes, get sshClosed() { return sshClosed; },
     get removed() { return removed; }, output: (data: string) => connectorParams.onOutput(data),
     finish: () => connectorParams.onClose(),
+    fail: connectorParams.onError,
     nextResize: () => new Promise<void>((resolve) => { resized = resolve; }) };
 }
+
+test('只有认证失败才提示重新输入密码，失败的 SSH 会话不可恢复', async () => {
+  for (const code of ['ssh-authentication', undefined] as const) {
+    const f = fixture();
+    const peer = new Peer();
+    f.session.attach(peer, false);
+    await peer.wait('restore');
+    f.fail('fixture error', code);
+    const error = await peer.wait('error');
+    assert.equal(error.code, code);
+    assert.equal(error.message, 'fixture error');
+    assert.equal(f.sshClosed, true);
+    assert.equal(peer.closed, true);
+    assert.equal(f.removed, 1);
+  }
+});
 
 test('恢复期间仅接受当前连接的协议回复，确认后才开放用户输入', async (t) => {
   const f = fixture();

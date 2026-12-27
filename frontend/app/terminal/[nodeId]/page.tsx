@@ -11,11 +11,5 @@ export default async function TerminalPage({
     redirect('/');
   }
 
-  return (
-    <main className="terminal-page">
-      <div className="terminal-shell">
-        <TerminalClient nodeName="Custom SSH" useStoredTarget />
-      </div>
-    </main>
-  );
+  return <TerminalClient nodeName="Custom SSH" useStoredTarget />;
 }

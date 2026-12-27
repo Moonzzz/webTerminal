@@ -1,4 +1,4 @@
-import { TERMINAL_TRANSPORT_LIMITS, type ClientMessage, type TerminalTargetInput } from '../../shared/terminal-protocol';
+import { MAX_TERMINAL_DIMENSION, TERMINAL_TRANSPORT_LIMITS, type ClientMessage, type TerminalTargetInput } from '../../shared/terminal-protocol';
 
 export type { ClientMessage, TerminalTargetInput } from '../../shared/terminal-protocol';
 
@@ -93,7 +93,7 @@ function normalizeTarget(value: unknown): TerminalTargetInput | undefined {
 }
 
 function normalizeSize(value: unknown, fallback: number): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 500) {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MAX_TERMINAL_DIMENSION) {
     return fallback;
   }
   return value;

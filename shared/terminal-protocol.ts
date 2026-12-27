@@ -7,6 +7,7 @@ export type TerminalTargetInput = {
   password: string;
 };
 
+export const MAX_TERMINAL_DIMENSION = 500;
 export type TerminalDimensions = { cols: number; rows: number };
 
 export type TerminalSnapshot = TerminalDimensions & {
@@ -30,7 +31,7 @@ export type ServerMessage =
   | { type: 'ready' }
   | { type: 'session'; sessionId: string; resumed?: boolean }
   | { type: 'status'; message: string }
-  | { type: 'error'; message: string }
+  | { type: 'error'; message: string; code?: 'ssh-authentication' }
   | ({ type: 'restore'; restoreId: string } & TerminalSnapshot)
   | ({ type: 'restored'; restoreId: string } & TerminalDimensions)
   | { type: 'output'; data: string; firstSequence: number; sequence: number }

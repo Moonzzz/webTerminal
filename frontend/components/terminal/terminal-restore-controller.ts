@@ -4,18 +4,21 @@ type RestoreMessage = Extract<ServerMessage, { type: 'restore' | 'restored' | 'o
 type RestoreState =
   | { phase: 'waiting-snapshot' | 'closed' }
   | { phase: 'parsing-snapshot' | 'catching-up' | 'interactive'; restoreId: string; sequence: number };
+export type RestorePhase = RestoreState['phase'];
+
+/** The protocol controls the order of writes, without owning the xterm instance. */
+export type TerminalSurface = {
+  reset: (scrollback: number) => void;
+  resize: (size: TerminalDimensions) => void;
+  measure: () => TerminalDimensions | undefined;
+  write: (data: string, complete: () => void) => void;
+};
 
 type RestoreOptions = {
-  terminal: {
-    reset: () => void;
-    resize: (cols: number, rows: number) => void;
-    write: (data: string, complete: () => void) => void;
-    options: { scrollback?: number };
-  };
+  terminal: TerminalSurface;
   send: (message: ClientMessage) => Promise<void>;
   onInput: (data: string) => void;
-  proposeDimensions: () => TerminalDimensions | undefined;
-  onPhaseChange: (phase: RestoreState['phase']) => void;
+  onPhaseChange: (phase: RestorePhase) => void;
 };
 
 /** Owns recovery order and permissions; it has no socket, DOM or React lifecycle. */
@@ -23,12 +26,10 @@ export class TerminalRestoreController {
   private state: RestoreState = { phase: 'waiting-snapshot' };
   private writeSource: 'snapshot' | 'live' | undefined;
   private finishWrite: (() => void) | undefined;
-  private snapshotParsed = false;
 
   constructor(private readonly options: RestoreOptions) {}
 
   get interactive() { return this.state.phase === 'interactive'; }
-  get hasSnapshot() { return this.snapshotParsed; }
   get acceptsSideEffects() {
     return this.writeSource !== 'snapshot' &&
       (this.state.phase === 'catching-up' || this.interactive);
@@ -47,14 +48,12 @@ export class TerminalRestoreController {
         // A retained terminal may still be parsing writes from the old connection.
         await this.write('', 'snapshot');
         if (!this.isCurrent(state)) return;
-        terminal.reset();
-        terminal.options.scrollback = message.scrollback;
-        terminal.resize(message.cols, message.rows);
+        terminal.reset(message.scrollback);
+        terminal.resize(message);
         await this.write(message.data, 'snapshot');
         if (!this.isCurrent(state)) return;
-        this.snapshotParsed = true;
         this.transition({ ...state, phase: 'catching-up' });
-        const dimensions = this.options.proposeDimensions() ?? message;
+        const dimensions = terminal.measure() ?? message;
         await this.options.send({ type: 'restore-ready', restoreId: message.restoreId,
           cols: dimensions.cols, rows: dimensions.rows });
         return;
@@ -63,7 +62,7 @@ export class TerminalRestoreController {
         if (this.state.phase !== 'catching-up' || message.restoreId !== this.state.restoreId) {
           throw new Error('Unexpected restore acknowledgement');
         }
-        terminal.resize(message.cols, message.rows);
+        terminal.resize(message);
         this.transition({ ...this.state, phase: 'interactive' });
         return;
       }

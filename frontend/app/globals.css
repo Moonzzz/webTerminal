@@ -135,6 +135,8 @@ a {
 }
 
 .terminal-page {
+  --terminal-font-family: Consolas, "Liberation Mono", "DejaVu Sans Mono", Menlo, monospace;
+  --terminal-font-size: 16px;
   position: fixed;
   inset: 0;
   display: flex;
@@ -146,54 +148,10 @@ a {
   overscroll-behavior: none;
 }
 
-.terminal-header {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-height: 60px;
-  padding: 10px 16px;
-  border-bottom: 1px solid #26333d;
-  background: #18222c;
-  color: #eef3f8;
-}
-
-.back-link {
-  flex: 0 0 auto;
-  border: 1px solid #3a4b59;
-  border-radius: 8px;
-  padding: 8px 10px;
-  text-decoration: none;
-  color: #d7e2ec;
-  font-size: 14px;
-}
-
-.back-link:hover {
-  border-color: #6f879d;
-  background: #21303c;
-}
-
-.terminal-title {
-  font-weight: 700;
-}
-
-.terminal-subtitle {
-  margin-top: 3px;
-  color: #aab8c4;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-
-.terminal-shell {
-  flex: 1;
-  width: 100%;
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-}
-
 .terminal-client {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
   width: 100%;
   height: 100%;
@@ -207,19 +165,29 @@ a {
 .terminal-container {
   display: flex;
   flex-direction: column;
+  /* Keep the prompt visible while the keyboard shrinks the viewport before fit. */
+  justify-content: flex-end;
   width: 100%;
   height: 100%;
   min-height: 0;
   min-width: 0;
   overflow: hidden;
+  overflow: clip;
   box-sizing: border-box;
   background: #0f1419;
   overscroll-behavior: none;
-  touch-action: none;
+  touch-action: pinch-zoom;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 .terminal-container[data-ready="false"] .xterm {
   visibility: hidden;
+}
+
+/* A replacement snapshot keeps the editor mounted and focused. */
+.terminal-container[aria-busy="true"] {
+  pointer-events: none;
 }
 
 .terminal-status {
@@ -238,8 +206,38 @@ a {
 
 .terminal-container .xterm {
   flex: 0 0 auto;
+  padding: 4px 0 0 4px;
   width: 100%;
   height: auto;
+}
+
+.terminal-container .xterm-viewport {
+  background-color: transparent;
+}
+
+/* The IME anchor belongs to the xterm grid, excluding padding and the scrollbar. */
+.terminal-container .xterm-helpers {
+  inset: 0;
+  container-type: inline-size;
+  pointer-events: none;
+}
+
+.terminal-container .xterm-helper-textarea {
+  pointer-events: auto;
+}
+
+.terminal-container .xterm-helpers :is(.xterm-helper-textarea, .composition-view) {
+  max-width: 100%;
+  translate: min(0px, var(--terminal-ime-room, 100%) - 100%) 0;
+}
+
+.terminal-container .xterm-helpers .composition-view.active {
+  display: flex;
+  justify-content: flex-end;
+  width: max-content;
+  overflow: hidden;
+  background: #22313b;
+  box-shadow: inset 0 -1px #a8d5ff;
 }
 
 /* Keep partial-row space below xterm without adding a fixed bottom gap. */
@@ -253,6 +251,34 @@ a {
 
 .mobile-terminal-bar {
   display: none;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  /* Keep the shortcut row reachable when a landscape keyboard is open. */
+  max-height: calc(var(--terminal-visual-viewport-height, 100dvh) - env(safe-area-inset-top) - 48px);
+  overflow-y: auto;
+  border-top: 1px solid #26333d;
+  padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+  background: #18222c;
+  color: #eef3f8;
+  overscroll-behavior: none;
+}
+
+.terminal-paste-panel,
+.terminal-shortcut-editor {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #334652;
+  border-radius: 8px;
+  padding: 8px;
+  background: #111a22;
+}
+
+/* Keep an open panel reachable when a narrow desktop window is widened. */
+.terminal-page:is([data-panel="paste"], [data-panel="editor"]) .mobile-terminal-bar {
+  display: flex;
 }
 
 .terminal-copy-overlay {
@@ -298,8 +324,7 @@ a {
   overflow: auto;
   padding: 12px;
   color: #d6deeb;
-  font: 14px/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
-    monospace;
+  font: 14px/1.45 var(--terminal-font-family);
   overscroll-behavior: contain;
   scrollbar-width: thin;
   user-select: text;
@@ -307,14 +332,6 @@ a {
   word-break: break-word;
   -webkit-overflow-scrolling: touch;
   -webkit-user-select: text;
-}
-
-.terminal-paste-panel,
-.terminal-shortcut-editor {
-  border: 1px solid #334652;
-  border-radius: 8px;
-  padding: 8px;
-  background: #111a22;
 }
 
 .terminal-paste-panel {
@@ -331,8 +348,7 @@ a {
   padding: 9px 10px;
   background: #0f1419;
   color: #eef3f8;
-  font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
-    monospace;
+  font: 14px/1.4 var(--terminal-font-family);
   resize: vertical;
   user-select: text;
   -webkit-user-select: text;
@@ -355,10 +371,20 @@ a {
   gap: 8px;
 }
 
+.terminal-shortcut-editor-actions {
+  align-items: center;
+}
+
+.terminal-shortcut-editor-actions strong {
+  margin-right: auto;
+  font-size: 14px;
+}
+
 .terminal-shortcut-editor-list {
   display: grid;
+  min-height: 42px;
   gap: 6px;
-  max-height: 236px;
+  max-height: min(236px, calc(var(--terminal-visual-viewport-height, 100dvh) * 0.28));
   overflow: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
@@ -370,10 +396,6 @@ a {
   gap: 6px;
   align-items: center;
   min-height: 38px;
-}
-
-.terminal-shortcut-editor-item-custom {
-  align-items: stretch;
 }
 
 .terminal-shortcut-toggle {
@@ -440,7 +462,7 @@ a {
 
 .terminal-custom-shortcut-form {
   display: grid;
-  grid-template-columns: minmax(72px, 0.8fr) minmax(110px, 1.2fr) auto;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr) auto;
   gap: 8px;
   align-items: start;
 }
@@ -472,18 +494,20 @@ a {
 .terminal-shortcut-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-height: 42px;
   min-width: 0;
 }
 
 .terminal-shortcut-scroll {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  container-type: inline-size;
   min-width: 0;
   max-width: 100%;
   gap: 6px;
   overflow-x: auto;
+  scroll-snap-type: x mandatory;
   overscroll-behavior-x: contain;
   padding-bottom: 1px;
   scrollbar-width: none;
@@ -493,6 +517,12 @@ a {
 
 .terminal-shortcut-scroll::-webkit-scrollbar {
   display: none;
+}
+
+/* Reordering a key must not pin the previously snapped button to the left. */
+.terminal-page[data-panel="editor"] .terminal-shortcut-scroll {
+  scroll-snap-type: none;
+  overflow-anchor: none;
 }
 
 .terminal-shortcut-button,
@@ -511,10 +541,32 @@ a {
 }
 
 .terminal-shortcut-button {
+  --visible-keys: 3;
   flex: 0 0 auto;
-  min-width: 52px;
+  /* Share the available space between whole keys. Custom labels can grow. */
+  min-width: clamp(44px, (100% + 6px) / var(--visible-keys) - 6px, 80px);
+  max-width: 100%;
   height: 40px;
-  padding: 0 12px;
+  padding: 0 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  scroll-snap-align: start;
+}
+
+@container (min-width: 214px) {
+  .terminal-shortcut-button { --visible-keys: 4; }
+}
+
+@container (min-width: 269px) {
+  .terminal-shortcut-button { --visible-keys: 5; }
+}
+
+@container (min-width: 324px) {
+  .terminal-shortcut-button { --visible-keys: 6; }
+}
+
+@container (min-width: 379px) {
+  .terminal-shortcut-button { --visible-keys: 7; }
 }
 
 .terminal-toolbar-button {
@@ -522,6 +574,19 @@ a {
   min-width: 56px;
   height: 40px;
   padding: 0 10px;
+}
+
+.terminal-shortcut-row > .terminal-toolbar-button {
+  min-width: 44px;
+  padding: 0 6px;
+  background: transparent;
+  border-color: transparent;
+  color: #c1daee;
+}
+
+.terminal-shortcut-row > .terminal-toolbar-button[aria-expanded="true"] {
+  background: #29465b;
+  color: #fff;
 }
 
 .terminal-toolbar-primary {
@@ -575,6 +640,11 @@ a {
   overflow-wrap: anywhere;
 }
 
+.ssh-password-panel .form-error {
+  margin: 0;
+  color: #ffb4ad;
+}
+
 .ssh-password-panel input,
 .login-panel input {
   width: 100%;
@@ -586,8 +656,9 @@ a {
   font: inherit;
 }
 
-.ssh-password-panel .ssh-secret-input {
-  -webkit-text-security: disc;
+.ssh-password-panel input:focus {
+  border-color: #6d8a9d;
+  outline: 3px solid rgb(109 138 157 / 32%);
 }
 
 .ssh-password-panel button,
@@ -660,19 +731,14 @@ a {
   .custom-form {
     grid-template-columns: 1fr;
   }
-
-  .terminal-header {
-    align-items: flex-start;
-  }
 }
 
-@media (hover: none) and (pointer: coarse), (max-width: 640px) {
+@media (pointer: coarse), (max-width: 640px) {
   .terminal-page {
+    --terminal-font-size: 14px;
     top: var(--terminal-visual-viewport-top, 0px);
-    right: auto;
     bottom: auto;
-    left: 0;
-    width: var(--terminal-visual-viewport-width, 100vw);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
     height: var(--terminal-visual-viewport-height, 100dvh);
   }
 
@@ -680,21 +746,19 @@ a {
   .terminal-container .xterm-scrollable-element,
   .terminal-container .xterm-viewport {
     overscroll-behavior: contain;
-    touch-action: pan-y;
-    -webkit-overflow-scrolling: touch;
+    touch-action: pinch-zoom;
+  }
+
+  /* Avoid Safari zooming and panning the page on focus. */
+  .ssh-password-panel input,
+  .terminal-container .xterm-helper-textarea,
+  .terminal-paste-input,
+  .terminal-custom-shortcut-form input {
+    font-size: 16px;
   }
 
   .mobile-terminal-bar {
     display: flex;
-    flex: 0 0 auto;
-    flex-direction: column;
-    gap: 8px;
-    min-width: 0;
-    border-top: 1px solid #26333d;
-    padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
-    background: #18222c;
-    color: #eef3f8;
-    overscroll-behavior: none;
   }
 
   .terminal-copy-overlay {
@@ -702,11 +766,12 @@ a {
   }
 
   .ssh-password-panel {
-    top: calc(50% - 24px);
+    max-height: calc(100% - 16px);
+    overflow-y: auto;
   }
 }
 
-@media (max-width: 420px) {
+@media (max-width: 300px) {
   .terminal-custom-shortcut-form {
     grid-template-columns: 1fr;
   }

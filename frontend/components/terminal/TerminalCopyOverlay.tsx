@@ -6,7 +6,7 @@ export function TerminalCopyOverlay({
   onClose: () => void;
 }) {
   return (
-    <div className="terminal-copy-overlay" role="dialog" aria-label="选择 terminal 文本">
+    <div className="terminal-copy-overlay" role="dialog" aria-modal="true" aria-label="选择 terminal 文本" data-terminal-focus tabIndex={-1}>
       <div className="terminal-copy-header">
         <div className="terminal-copy-title">选择文本</div>
         <button type="button" className="terminal-toolbar-button" onClick={onClose}>

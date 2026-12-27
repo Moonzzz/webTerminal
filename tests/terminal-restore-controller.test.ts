@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Terminal } from '@xterm/headless';
-import { TerminalRestoreController } from '../frontend/components/terminal/terminal-restore-controller';
+import { TerminalRestoreController, type TerminalSurface } from '../frontend/components/terminal/terminal-restore-controller';
 import type { ClientMessage, ServerMessage } from '../shared/terminal-protocol';
 
 const restoreId = '00000000-0000-0000-0000-000000000001';
@@ -9,13 +9,26 @@ const snapshot: Extract<ServerMessage, { type: 'restore' }> = {
   type: 'restore', restoreId, data: '', sequence: 5, cols: 40, rows: 5, scrollback: 10,
 };
 
+function surface(terminal: Terminal): TerminalSurface {
+  return {
+    reset(scrollback) {
+      terminal.reset();
+      terminal.options.scrollback = scrollback;
+    },
+    resize: ({ cols, rows }) => terminal.resize(cols, rows),
+    measure: () => undefined,
+    write: (data, complete) => terminal.write(data, complete),
+  };
+}
+
 function fixture() {
   const terminal = new Terminal({ cols: 40, rows: 5, allowProposedApi: true });
   const sent: ClientMessage[] = [];
   const input: string[] = [];
   const controller = new TerminalRestoreController({
-    terminal, send: async (message) => { sent.push(message); },
-    onInput: (data) => input.push(data), proposeDimensions: () => ({ cols: 60, rows: 8 }),
+    terminal: { ...surface(terminal), measure: () => ({ cols: 60, rows: 8 }) },
+    send: async (message) => { sent.push(message); },
+    onInput: (data) => input.push(data),
     onPhaseChange: () => {},
   });
   const listener = terminal.onData((data) => controller.onTerminalData(data));
@@ -71,17 +84,18 @@ test('输出缺号、重复快照和错误确认均拒绝继续恢复', async (t
 test('恢复中关闭可以结束未完成写入且不会发送恢复确认', async () => {
   const terminal = new Terminal({ cols: 40, rows: 5 });
   const sent: ClientMessage[] = [];
+  const phases: string[] = [];
   const controller = new TerminalRestoreController({
-    terminal: { reset: () => {}, resize: () => {}, options: terminal.options, write: () => {} },
+    terminal: { ...surface(terminal), write: () => {} },
     send: async (message) => { sent.push(message); }, onInput: () => {},
-    proposeDimensions: () => undefined, onPhaseChange: () => {},
+    onPhaseChange: phase => phases.push(phase),
   });
   try {
     const pending = controller.handle(snapshot);
     controller.close();
     await pending;
     assert.deepEqual(sent, []);
-    assert.equal(controller.hasSnapshot, false);
+    assert.deepEqual(phases, ['parsing-snapshot', 'closed']);
     assert.equal(controller.interactive, false);
   } finally { controller.close(); terminal.dispose(); }
 });
@@ -117,8 +131,8 @@ test('复用终端时先排空旧连接未完成写入，再重置为新快照',
   const pending = f.controller.handle({ type: 'output', data: 'stale', firstSequence: 6, sequence: 6 });
   f.controller.close();
   const next = new TerminalRestoreController({
-    terminal: f.terminal, send: async () => {}, onInput: () => {},
-    proposeDimensions: () => undefined, onPhaseChange: () => {},
+    terminal: surface(f.terminal), send: async () => {}, onInput: () => {},
+    onPhaseChange: () => {},
   });
   t.after(() => next.close());
   await next.handle({ ...snapshot, data: 'latest' });
